@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mi Seguimiento (con sinopsis por episodio)</title>
+<style>
+  :root {
+    --bg: #0f172a; --card: #1e293b; --card-hover: #253345;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+    --success: #22c55e; --danger: #ef4444; --border: #334155;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); padding: 24px 16px 80px; }
+  .container { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
+
+  #searchForm { display: flex; gap: 8px; margin-bottom: 20px; }
+  #searchInput { flex: 1; background: #0b1220; border: 1px solid var(--border);
+    color: var(--text); border-radius: 8px; padding: 12px 16px; font-size: 1rem; }
+  #searchInput:focus { outline: none; border-color: var(--accent); }
+  #searchBtn { background: var(--accent); color: #0b1220; border: none; font-weight: 600;
+    padding: 12px 20px; border-radius: 8px; cursor: pointer; }
+  #searchBtn:hover { background: #0ea5e9; }
+
+  #searchResults { display: grid; gap: 10px; margin-bottom: 30px; }
+  .result-card { display: flex; gap: 12px; background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px; cursor: pointer; transition: .15s; }
+  .result-card:hover { background: var(--card-hover); border-color: var(--accent); }
+  .result-poster { width: 46px; height: 69px; object-fit: cover; border-radius: 6px; background: #0b1220; }
+  .result-info { flex: 1; min-width: 0; }
+  .result-title { font-weight: 600; margin: 0 0 2px; font-size: .95rem; }
+  .result-meta { color: var(--muted); font-size: .8rem; }
+  .result-type { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: .7rem;
+    font-weight: 600; margin-right: 4px; }
+  .type-movie { background: rgba(251,191,36,.15); color: #fbbf24; }
+  .type-tv { background: rgba(56,189,248,.15); color: var(--accent); }
+
+  .filters { display: flex; gap: 8px; margin-bottom: 12px; }
+  .filters button { cursor: pointer; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border);
+    background: #0b1220; color: var(--muted); }
+  .filters button.active { background: var(--accent); color: #0b1220; border-color: var(--accent);
+    font-weight: 600; }
+  .stats { display: flex; gap: 16px; font-size: .85rem; color: var(--muted); margin-bottom: 16px; }
+  .stats strong { color: var(--text); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px; margin-bottom: 12px; }
+  .card-header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  .card-title { margin: 0; font-size: 1.05rem; }
+  .badge { display: inline-block; font-size: .72rem; padding: 2px 8px; border-radius: 999px;
+    border: 1px solid var(--border); margin-top: 4px; }
+  .badge.watched { background: var(--success); color: #0b1220; border-color: var(--success); }
+  .synopsis { white-space: pre-wrap; color: var(--muted); font-size: .9rem; margin: 10px 0;
+    line-height: 1.5; }
+  .card-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  button { cursor: pointer; font-family: inherit; font-size: .9rem; border-radius: 8px;
+    border: 1px solid var(--border); background: #0b1220; color: var(--text); padding: 8px 14px; }
+  button:hover { background: var(--card-hover); }
+  .btn-success { background: var(--success); color: #0b1220; border-color: var(--success);
+    font-weight: 600; }
+  .btn-danger { color: var(--danger); border-color: var(--danger); }
+  .season { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; }
+  .season-header { display: flex; justify-content: space-between; margin-bottom: 8px;
+    font-size: .85rem; color: var(--muted); }
+  .episodes { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ep-pair { display: inline-flex; gap: 2px; }
+  .ep { min-width: 30px; padding: 4px 6px; font-size: .8rem; background: #0b1220;
+    border: 1px solid var(--border); color: var(--muted); border-radius: 6px; }
+  .ep.watched { background: var(--success); color: #0b1220; border-color: var(--success);
+    font-weight: 600; }
+  .ep-syn { padding: 4px 6px; font-size: .7rem; background: transparent;
+    border: 1px solid var(--border); color: var(--muted); border-radius: 6px; }
+  .ep-syn:hover { color: var(--accent); border-color: var(--accent); background: var(--card-hover); }
+
+  .source-selector { margin-top: 8px; font-size: .8rem; color: var(--muted);
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .source-selector select { background: #0b1220; border: 1px solid var(--border);
+    color: var(--text); border-radius: 6px; padding: 4px 8px; font-size: .8rem; }
+
+  /* Modal */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.7);
+    display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 1000; }
+  .modal-backdrop[hidden] { display: none; }
+  .modal { background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    max-width: 600px; width: 100%; max-height: 80vh; display: flex; flex-direction: column; }
+  .modal-header { padding: 16px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .modal-header h3 { margin: 0; font-size: 1rem; line-height: 1.3; }
+  .modal-close { background: transparent; border: none; color: var(--muted); font-size: 1.2rem;
+    padding: 4px 8px; }
+  .modal-body { padding: 16px; overflow-y: auto; }
+  .modal-body p { margin: 0; line-height: 1.6; color: var(--text); white-space: pre-wrap; }
+  .modal-body .note { font-size: .78rem; color: var(--muted); margin-top: 10px;
+    font-style: italic; }
+  .modal-footer { padding: 16px; border-top: 1px solid var(--border); display: flex; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🎬 Mi Seguimiento</h1>
+  <p class="subtitle">Busca en TMDB, marca episodios y copia sus sinopsis</p>
+
+  <form id="searchForm">
+    <input type="text" id="searchInput" placeholder="Buscar película o serie..." required>
+    <button type="submit" id="searchBtn">🔍 Buscar</button>
+  </form>
+  <div id="searchResults"></div>
+
+  <div class="filters" id="filters">
+    <button data-filter="all" class="active">Todas</button>
+    <button data-filter="watched">Vistas</button>
+    <button data-filter="pending">Pendientes</button>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div id="list"></div>
+</div>
+
+<!-- Modal de sinopsis de episodio -->
+<div id="epModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="epModalTitle"></h3>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="epModalSynopsis"></p>
+      <p id="epModalNote" class="note" hidden></p>
+    </div>
+    <div class="modal-footer">
+      <button id="epModalCopy" onclick="copyEpisodeSynopsis(this)">📋 Copiar sinopsis</button>
+      <button onclick="closeModal()">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ========== CONFIGURACIÓN ==========
+const TMDB_API_KEY = '3f7ebffbc5c6ee3cb20ab2d79c161558';
+const OMDB_API_KEY = '424b9804';
+const STORAGE_KEY = 'movieSeriesTracker_multi_v1'; // mantenemos la clave para no perder datos
+const IMG_BASE = 'https://image.tmdb.org/t/p/w92';
+
+// ========== ESTADO ==========
+let state = loadState();
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return { items: [], filter: 'all' };
+}
+function saveState() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+// ========== BÚSQUEDA EN TMDB ==========
+document.getElementById('searchForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const query = document.getElementById('searchInput').value.trim();
+  if (!query) return;
+  const resultsDiv = document.getElementById('searchResults');
+  resultsDiv.innerHTML = '<p style="color:var(--muted)">Buscando...</p>';
+
+  try {
+    const url = `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&language=es-ES&query=${encodeURIComponent(query)}&page=1`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Error de API');
+    const data = await res.json();
+    const filtered = (data.results || []).filter(r => r.media_type === 'movie' || r.media_type === 'tv');
+    if (!filtered.length) {
+      resultsDiv.innerHTML = '<p style="color:var(--muted)">Sin resultados.</p>';
+      return;
+    }
+    resultsDiv.innerHTML = filtered.map(r => {
+      const isMovie = r.media_type === 'movie';
+      const title = isMovie ? r.title : r.name;
+      const date = isMovie ? r.release_date : r.first_air_date;
+      const year = date ? date.slice(0,4) : '';
+      const poster = r.poster_path ? `${IMG_BASE}${r.poster_path}` : '';
+      const payload = JSON.stringify({
+        id: r.id, type: r.media_type, title, year,
+        synopsis_es: r.overview || '',
+        poster: r.poster_path || null
+      }).replace(/"/g, '&quot;');
+      return `
+        <div class="result-card" onclick="addFromTMDB(${payload})">
+          ${poster ? `<img class="result-poster" src="${poster}" alt="">` : '<div class="result-poster" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:.7rem;">Sin<br>poster</div>'}
+          <div class="result-info">
+            <p class="result-title">${esc(title)} ${year ? `(${year})` : ''}</p>
+            <span class="result-type ${isMovie ? 'type-movie' : 'type-tv'}">${isMovie ? 'Película' : 'Serie'}</span>
+            <p class="result-meta">${r.overview ? esc(r.overview.slice(0, 100)) + '…' : 'Sin sinopsis'}</p>
+          </div>
+        </div>`;
+    }).join('');
+  } catch (err) {
+    resultsDiv.innerHTML = '<p style="color:var(--danger)">Error al buscar. Verifica tu API Key.</p>';
+  }
+});
+
+// ========== AÑADIR DESDE TMDB ==========
+async function addFromTMDB(raw) {
+  if (state.items.some(i => i.tmdbId === raw.id && i.type === raw.type)) {
+    alert('Ya está en tu lista.');
+    return;
+  }
+  const item = {
+    id: uid(), tmdbId: raw.id,
+    type: raw.type === 'movie' ? 'movie' : 'series',
+    title: raw.title, year: raw.year,
+    synopsis: raw.synopsis_es || '',
+    synopsisSource: 'tmdb',
+    watched: false,
+    seasons: [],
+    seasonsCache: {}   // <-- caché de sinopsis por temporada
+  };
+  if (item.type === 'series') {
+    try {
+      const tvRes = await fetch(`https://api.themoviedb.org/3/tv/${raw.id}?api_key=${TMDB_API_KEY}&language=es-ES`);
+      const tvData = await tvRes.json();
+      item.seasons = (tvData.seasons || []).map(s => ({
+        number: s.season_number,
+        episodes: Array.from({length: s.episode_count}, (_, i) => ({ number: i + 1, watched: false }))
+      }));
+    } catch (e) { console.warn('Temporadas:', e); }
+  }
+  state.items.unshift(item);
+  saveState();
+  render();
+  document.getElementById('searchResults').innerHTML = '';
+  document.getElementById('searchInput').value = '';
+}
+
+// ========== SINOPSIS DE EPISODIO (TMDB, con caché) ==========
+async function fetchSeasonEpisodes(tmdbId, seasonNum) {
+  const base = `https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNum}?api_key=${TMDB_API_KEY}`;
+  // 1) Pedimos en español
+  const esRes = await fetch(`${base}&language=es-ES`);
+  if (!esRes.ok) throw new Error('Error TMDB');
+  const esData = await esRes.json();
+  const episodes = esData.episodes || [];
+
+  // 2) Si algún episodio no tiene overview en español, pedimos en inglés y rellenamos
+  const missing = episodes.filter(e => !e.overview);
+  if (missing.length) {
+    try {
+      const enRes = await fetch(`${base}&language=en-US`);
+      const enData = await enRes.json();
+      const enMap = Object.fromEntries((enData.episodes || []).map(e => [e.episode_number, e]));
+      episodes.forEach(e => {
+        if (!e.overview && enMap[e.episode_number]?.overview) {
+          e.overview = enMap[e.episode_number].overview;
+          e._fromEnglish = true;
+        }
+      });
+    } catch (err) { /* ignorar */ }
+  }
+  return episodes;
+}
+
+async function showEpisodeSynopsis(itemId, seasonNum, epNum) {
+  const item = state.items.find(i => i.id === itemId);
+  if (!item || !item.tmdbId) {
+    openModal(`Episodio ${epNum}`, 'No hay datos de TMDB para este título.', null, null);
+    return;
+  }
+  openModal(`T${seasonNum}E${epNum}`, 'Cargando sinopsis...', null, null);
+
+  try {
+    if (!item.seasonsCache) item.seasonsCache = {};
+    if (!item.seasonsCache[seasonNum]) {
+      item.seasonsCache[seasonNum] = await fetchSeasonEpisodes(item.tmdbId, seasonNum);
+      saveState();
+    }
+    const epData = (item.seasonsCache[seasonNum] || []).find(e => e.episode_number === epNum);
+    if (!epData) {
+      openModal(`T${seasonNum}E${epNum}`, 'No se encontró este episodio en TMDB.', null, null);
+      return;
+    }
+    const epTitle = epData.name ? ` - ${epData.name}` : '';
+    const overview = epData.overview || '(Sin sinopsis disponible en TMDB para este episodio)';
+    const note = epData._fromEnglish ? 'Sinopsis en inglés (TMDB no tiene versión en español).' : null;
+    openModal(`T${seasonNum}E${epNum}${epTitle}`, overview, overview, note);
+  } catch (err) {
+    console.error(err);
+    openModal(`T${seasonNum}E${epNum}`, 'Error al cargar la sinopsis.', null, null);
+  }
+}
+
+// ========== MODAL ==========
+let currentModalSynopsis = '';
+
+function openModal(title, body, synopsisText, note) {
+  currentModalSynopsis = synopsisText || '';
+  document.getElementById('epModalTitle').textContent = title;
+  document.getElementById('epModalSynopsis').textContent = body;
+  document.getElementById('epModalCopy').style.display = synopsisText ? 'inline-block' : 'none';
+  const noteEl = document.getElementById('epModalNote');
+  if (note) { noteEl.textContent = note; noteEl.hidden = false; }
+  else { noteEl.hidden = true; }
+  document.getElementById('epModalBackdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+function closeModal() {
+  document.getElementById('epModalBackdrop').hidden = true;
+  document.body.style.overflow = '';
+  currentModalSynopsis = '';
+}
+function copyEpisodeSynopsis(btn) {
+  if (!currentModalSynopsis) return;
+  const done = () => { const o = btn.textContent; btn.textContent = '✅ ¡Copiado!'; setTimeout(() => btn.textContent = o, 1200); };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(currentModalSynopsis).then(done).catch(() => fallbackCopy(currentModalSynopsis, done));
+  } else {
+    fallbackCopy(currentModalSynopsis, done);
+  }
+}
+function fallbackCopy(t, cb) {
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); cb(); } catch (e) {}
+  document.body.removeChild(ta);
+}
+
+// ========== SINOPSIS DE PELÍCULA/SERIE (OMDb) ==========
+async function fetchSynopsisFromOMDb(item) {
+  if (!OMDB_API_KEY || OMDB_API_KEY === 'TU_API_KEY_OMDB') {
+    alert('Configura tu clave de OMDb en el código.'); return;
+  }
+  const query = encodeURIComponent(item.title);
+  const omdbUrl = `https://www.omdbapi.com/?apikey=${OMDB_API_KEY}&t=${query}&y=${item.year}&plot=full`;
+  try {
+    const res = await fetch(omdbUrl);
+    const data = await res.json();
+    if (data.Response === 'False') { alert('OMDb no encontró este título.'); return; }
+    const plotEn = data.Plot;
+    if (!plotEn || plotEn === 'N/A') { alert('OMDb no tiene sinopsis.'); return; }
+    const translateUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(plotEn)}&langpair=en|es`;
+    const transRes = await fetch(translateUrl);
+    const transData = await transRes.json();
+    if (transData.responseStatus !== 200) { alert('Error al traducir.'); return; }
+    item.synopsis = transData.responseData.translatedText;
+    item.synopsisSource = 'omdb';
+    saveState(); render();
+  } catch (err) { alert('Error al obtener sinopsis de OMDb.'); console.error(err); }
+}
+
+// ========== LÓGICA LOCAL ==========
+function isFullyWatched(item) {
+  if (item.type === 'movie') return item.watched;
+  if (!item.seasons.length) return false;
+  return item.seasons.every(s => s.episodes.every(e => e.watched));
+}
+function toggleMovieWatched(id) {
+  const item = state.items.find(i => i.id === id);
+  if (item) { item.watched = !item.watched; saveState(); render(); }
+}
+function toggleEpisode(id, sNum, eNum) {
+  const item = state.items.find(i => i.id === id);
+  const season = item?.seasons.find(s => s.number === sNum);
+  const ep = season?.episodes.find(e => e.number === eNum);
+  if (ep) { ep.watched = !ep.watched; saveState(); render(); }
+}
+function toggleSeason(id, sNum) {
+  const item = state.items.find(i => i.id === id);
+  const season = item?.seasons.find(s => s.number === sNum);
+  if (!season) return;
+  const all = season.episodes.every(e => e.watched);
+  season.episodes.forEach(e => e.watched = !all);
+  saveState(); render();
+}
+function deleteItem(id) {
+  const item = state.items.find(i => i.id === id);
+  if (!item || !confirm(`¿Eliminar "${item.title}"?`)) return;
+  state.items = state.items.filter(i => i.id !== id);
+  saveState(); render();
+}
+function copySynopsis(id, btn) {
+  const item = state.items.find(i => i.id === id);
+  const text = item?.synopsis || '(sin sinopsis)';
+  const done = () => { const o = btn.textContent; btn.textContent = '✅ ¡Copiado!'; setTimeout(() => btn.textContent = o, 1200); };
+  if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+  else fallbackCopy(text, done);
+}
+async function changeSynopsisSource(id, source) {
+  const item = state.items.find(i => i.id === id);
+  if (!item) return;
+  if (source === 'omdb') {
+    await fetchSynopsisFromOMDb(item);
+  } else if (item.tmdbId) {
+    try {
+      const endpoint = item.type === 'movie' ? 'movie' : 'tv';
+      const url = `https://api.themoviedb.org/3/${endpoint}/${item.tmdbId}?api_key=${TMDB_API_KEY}&language=es-ES`;
+      const res = await fetch(url);
+      const data = await res.json();
+      item.synopsis = data.overview || '';
+      item.synopsisSource = 'tmdb';
+      saveState(); render();
+    } catch (e) { alert('No se pudo recuperar la sinopsis de TMDB.'); }
+  }
+}
+
+// ========== RENDER ==========
+function renderItem(item) {
+  const badge = item.type === 'movie' ? '<span class="badge">Película</span>' : '<span class="badge">Serie</span>';
+  const watchedBadge = isFullyWatched(item) ? ' <span class="badge watched">Vista</span>' : '';
+
+  const sourceSelector = `
+    <div class="source-selector">
+      <span>Fuente sinopsis:</span>
+      <select onchange="changeSynopsisSource('${item.id}', this.value)">
+        <option value="tmdb" ${item.synopsisSource !== 'omdb' ? 'selected' : ''}>TMDB (Español)</option>
+        <option value="omdb" ${item.synopsisSource === 'omdb' ? 'selected' : ''}>OMDb + Traducción</option>
+      </select>
+    </div>`;
+
+  let body = '';
+  if (item.type === 'movie') {
+    body = `<div class="card-actions">
+      <button class="${item.watched ? 'btn-success' : ''}" onclick="toggleMovieWatched('${item.id}')">${item.watched ? '✅ Vista' : '▶ Marcar como vista'}</button>
+      <button onclick="copySynopsis('${item.id}', this)">📋 Copiar sinopsis</button>
+    </div>`;
+  } else {
+    body = `<div class="card-actions"><button onclick="copySynopsis('${item.id}', this)">📋 Copiar sinopsis</button></div>`;
+    for (const season of item.seasons) {
+      const allW = season.episodes.every(e => e.watched);
+      body += `<div class="season">
+        <div class="season-header">
+          <span>Temporada ${season.number}</span>
+          <button onclick="toggleSeason('${item.id}', ${season.number})" style="padding:2px 6px;font-size:.75rem;">${allW ? 'Desmarcar' : 'Marcar todo'}</button>
+        </div>
+        <div class="episodes">${season.episodes.map(ep => `
+          <span class="ep-pair">
+            <button class="ep ${ep.watched ? 'watched' : ''}" onclick="toggleEpisode('${item.id}', ${season.number}, ${ep.number})" title="Marcar/desmarcar visto">${ep.number}</button>
+            <button class="ep-syn" onclick="showEpisodeSynopsis('${item.id}', ${season.number}, ${ep.number})" title="Ver sinopsis del episodio">📖</button>
+          </span>
+        `).join('')}</div>
+      </div>`;
+    }
+  }
+
+  return `<div class="card">
+    <div class="card-header">
+      <div><h3 class="card-title">${esc(item.title)} ${item.year ? `(${esc(item.year)})` : ''}</h3>${badge}${watchedBadge}</div>
+      <button class="btn-danger" onclick="deleteItem('${item.id}')">🗑️</button>
+    </div>
+    ${item.synopsis ? `<p class="synopsis">${esc(item.synopsis)}</p>` : '<p class="synopsis" style="font-style:italic;">Sin sinopsis. Cambia la fuente o añádela manualmente.</p>'}
+    ${sourceSelector}
+    ${body}
+  </div>`;
+}
+
+function render() {
+  let items = state.items;
+  if (state.filter === 'watched') items = items.filter(isFullyWatched);
+  else if (state.filter === 'pending') items = items.filter(i => !isFullyWatched(i));
+  const list = document.getElementById('list');
+  list.innerHTML = items.length ? items.map(renderItem).join('') : '<p style="color:var(--muted);text-align:center;">No hay elementos.</p>';
+  const total = state.items.length, watched = state.items.filter(isFullyWatched).length;
+  document.getElementById('stats').innerHTML = `<span><strong>${total}</strong> en total</span><span><strong>${watched}</strong> vistas</span><span><strong>${total - watched}</strong> pendientes</span>`;
+}
+
+// ========== FILTROS ==========
+document.getElementById('filters').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-filter]');
+  if (!btn) return;
+  state.filter = btn.dataset.filter;
+  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('active', b === btn));
+  saveState(); render();
+});
+
+// ========== INICIO ==========
+document.querySelectorAll('#filters button').forEach(btn => btn.classList.toggle('active', btn.dataset.filter === state.filter));
+render();
+</script>
+</body>
+</html>
