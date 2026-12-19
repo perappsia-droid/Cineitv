@@ -19,7 +19,6 @@
   h1 { font-size: 1.6rem; margin: 0 0 4px; }
   .subtitle { color: var(--muted); font-size: .9rem; margin-bottom: 20px; }
 
-  /* Trakt bar */
   .trakt-bar {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 12px 16px; background: var(--card); border: 1px solid var(--border);
@@ -27,7 +26,6 @@
   }
   .trakt-bar #traktStatus { color: var(--muted); margin-right: auto; }
 
-  /* Search */
   #searchForm { display: flex; gap: 8px; margin-bottom: 20px; }
   #searchInput {
     flex: 1; background: #0b1220; border: 1px solid var(--border);
@@ -61,7 +59,6 @@
   .type-movie { background: rgba(251,191,36,.15); color: #fbbf24; }
   .type-tv { background: rgba(56,189,248,.15); color: var(--accent); }
 
-  /* Filters + stats */
   .filters { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
   .filters button {
     cursor: pointer; padding: 6px 12px; border-radius: 6px;
@@ -75,7 +72,6 @@
   }
   .stats strong { color: var(--text); }
 
-  /* Cards */
   .card {
     background: var(--card); border: 1px solid var(--border);
     border-radius: 12px; padding: 16px; margin-bottom: 12px;
@@ -106,7 +102,6 @@
   }
   .btn-danger { color: var(--danger); border-color: var(--danger); }
 
-  /* Seasons */
   .season { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 10px; }
   .season-header {
     display: flex; justify-content: space-between; margin-bottom: 8px;
@@ -128,7 +123,6 @@
   }
   .ep-syn:hover { color: var(--accent); border-color: var(--accent); }
 
-  /* Source selector */
   .source-selector {
     margin-top: 8px; font-size: .8rem; color: var(--muted);
     display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -138,7 +132,6 @@
     color: var(--text); border-radius: 6px; padding: 4px 8px; font-size: .8rem;
   }
 
-  /* Modal */
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(0,0,0,.7);
     display: flex; align-items: center; justify-content: center;
@@ -183,6 +176,7 @@
     <span id="traktStatus">No conectado</span>
     <button id="traktLoginBtn" onclick="traktLogin()">🔗 Conectar con Trakt</button>
     <button id="traktSyncBtn" onclick="syncFromTrakt()" style="display:none;">🔄 Sincronizar desde Trakt</button>
+    <button id="traktPushBtn" onclick="pushPendingToTrakt(false)" style="display:none;" title="Envía a Trakt lo marcado como visto. Desmarcar en la app NO borra de Trakt.">⬆️ Enviar a Trakt</button>
     <button id="traktLogoutBtn" onclick="traktLogout()" style="display:none;">Desconectar</button>
   </div>
 
@@ -201,7 +195,6 @@
   <div id="list"></div>
 </div>
 
-<!-- Modal de sinopsis de episodio -->
 <div id="epModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeModal()">
   <div class="modal">
     <div class="modal-header">
@@ -221,15 +214,15 @@
 
 <script>
 // ================================================================
-// ⚙️ CONFIGURACIÓN — RELLENA ESTOS 4 VALORES
+// ⚙️ CONFIGURACIÓN
 // ================================================================
-const TMDB_API_KEY      = '3f7ebffbc5c6ee3cb20ab2d79c161558';         // themoviedb.org → Configuración → API
-const OMDB_API_KEY      = '424b9804';         // omdbapi.com/apikey.aspx
-const TRAKT_CLIENT_ID   = 'WUe1iy_OvDISw1YLi7nmxJqT1d5fPmNNV3V8hu1VRtA';      // trakt.tv/oauth/applications
-const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/'; // ¡con barra final!
+const TMDB_API_KEY      = '3f7ebffbc5c6ee3cb20ab2d79c161558';
+const OMDB_API_KEY      = '424b9804';
+const TRAKT_CLIENT_ID   = 'WUe1iy_OvDISw1YLi7nmxJqT1d5fPmNNV3V8hu1VRtA';
+const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
 
 // ================================================================
-// ESTADO GLOBAL
+// ESTADO
 // ================================================================
 const STORAGE_KEY = 'movieSeriesTracker_multi_v1';
 const TRAKT_API = 'https://api.trakt.tv';
@@ -237,13 +230,18 @@ const IMG_BASE = 'https://image.tmdb.org/t/p/w92';
 
 let state = loadState();
 let currentModalSynopsis = '';
+let pushTimer = null;
 
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (!s.pendingPush) s.pendingPush = { movies: [], episodes: [] };
+      return s;
+    }
   } catch (e) {}
-  return { items: [], filter: 'all' };
+  return { items: [], filter: 'all', pendingPush: { movies: [], episodes: [] } };
 }
 function saveState() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -254,7 +252,7 @@ function esc(s) {
 }
 
 // ================================================================
-// UTILIDADES PKCE
+// PKCE
 // ================================================================
 function base64UrlEncode(str) {
   return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -274,7 +272,7 @@ async function sha256Base64Url(str) {
 }
 
 // ================================================================
-// TRAKT — LOGIN / CALLBACK / REFRESH / FETCH
+// TRAKT OAUTH
 // ================================================================
 async function traktLogin() {
   if (TRAKT_CLIENT_ID === 'TU_CLIENT_ID_TRAKT') {
@@ -312,13 +310,13 @@ async function handleTraktCallback() {
 
   const savedState = sessionStorage.getItem('trakt_state');
   if (savedState && stateParam !== savedState) {
-    alert('Error: state no coincide (posible CSRF).');
+    alert('Error: state no coincide.');
     window.history.replaceState({}, '', window.location.pathname);
     return;
   }
   const verifier = sessionStorage.getItem('trakt_verifier');
   if (!verifier) {
-    alert('Error: falta el verificador PKCE. Vuelve a iniciar sesión.');
+    alert('Error: falta el verificador PKCE.');
     window.history.replaceState({}, '', window.location.pathname);
     return;
   }
@@ -349,7 +347,7 @@ async function handleTraktCallback() {
     sessionStorage.removeItem('trakt_verifier');
     sessionStorage.removeItem('trakt_state');
     window.history.replaceState({}, '', window.location.pathname);
-    alert('✅ Conectado a Trakt. Ahora pulsa "Sincronizar".');
+    alert('✅ Conectado a Trakt.');
     updateTraktUI();
   } catch (err) {
     console.error(err);
@@ -384,25 +382,25 @@ async function refreshTraktToken() {
   return data.access_token;
 }
 
-async function traktFetch(path) {
+async function traktFetch(path, options) {
+  options = options || {};
   let token = localStorage.getItem('trakt_access_token');
   if (!token) throw new Error('No autenticado');
   const expiresAt = parseInt(localStorage.getItem('trakt_expires_at') || '0', 10);
   if (Date.now() > expiresAt - 60000) {
     token = await refreshTraktToken();
   }
-  return fetch(TRAKT_API + path, {
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      'trakt-api-version': '2',
-      'trakt-api-key': TRAKT_CLIENT_ID,
-      'Content-Type': 'application/json'
-    }
-  });
+  const headers = Object.assign({
+    'Authorization': 'Bearer ' + token,
+    'trakt-api-version': '2',
+    'trakt-api-key': TRAKT_CLIENT_ID,
+    'Content-Type': 'application/json'
+  }, options.headers || {});
+  return fetch(TRAKT_API + path, Object.assign({}, options, { headers }));
 }
 
 function traktLogout() {
-  if (!confirm('¿Desconectar de Trakt?')) return;
+  if (!confirm('¿Desconectar de Trakt?\nSe conservarán tus datos locales y la cola de pendientes.')) return;
   localStorage.removeItem('trakt_access_token');
   localStorage.removeItem('trakt_refresh_token');
   localStorage.removeItem('trakt_expires_at');
@@ -413,18 +411,32 @@ function updateTraktUI() {
   const connected = !!localStorage.getItem('trakt_access_token');
   const loginBtn = document.getElementById('traktLoginBtn');
   const syncBtn = document.getElementById('traktSyncBtn');
+  const pushBtn = document.getElementById('traktPushBtn');
   const logoutBtn = document.getElementById('traktLogoutBtn');
   const status = document.getElementById('traktStatus');
   if (!loginBtn) return;
+
+  const pending = state.pendingPush || { movies: [], episodes: [] };
+  const pendingCount = pending.movies.length + pending.episodes.length;
+
   if (connected) {
     loginBtn.style.display = 'none';
     syncBtn.style.display = 'inline-block';
     logoutBtn.style.display = 'inline-block';
-    status.textContent = '✅ Conectado a Trakt';
-    status.style.color = 'var(--success)';
+    if (pendingCount > 0) {
+      pushBtn.style.display = 'inline-block';
+      pushBtn.textContent = '⬆️ Enviar a Trakt (' + pendingCount + ')';
+      status.textContent = '✅ Conectado · ' + pendingCount + ' pendiente(s)';
+      status.style.color = 'var(--accent)';
+    } else {
+      pushBtn.style.display = 'none';
+      status.textContent = '✅ Conectado a Trakt';
+      status.style.color = 'var(--success)';
+    }
   } else {
     loginBtn.style.display = 'inline-block';
     syncBtn.style.display = 'none';
+    pushBtn.style.display = 'none';
     logoutBtn.style.display = 'none';
     status.textContent = 'No conectado';
     status.style.color = 'var(--muted)';
@@ -432,7 +444,159 @@ function updateTraktUI() {
 }
 
 // ================================================================
-// SINCRO DESDE TRAKT
+// COLA DE PENDIENTES (App → Trakt)
+// ================================================================
+function queueMovieWatched(item) {
+  if (!item.tmdbId) return;
+  if (!state.pendingPush) state.pendingPush = { movies: [], episodes: [] };
+  if (!state.pendingPush.movies.includes(item.tmdbId)) {
+    state.pendingPush.movies.push(item.tmdbId);
+  }
+}
+function queueEpisodeWatched(item, seasonNum, epNum) {
+  if (!item.tmdbId) return;
+  if (!state.pendingPush) state.pendingPush = { movies: [], episodes: [] };
+  const exists = state.pendingPush.episodes.some(e =>
+    e.showTmdbId === item.tmdbId && e.season === seasonNum && e.episode === epNum
+  );
+  if (!exists) {
+    state.pendingPush.episodes.push({
+      showTmdbId: item.tmdbId,
+      season: seasonNum,
+      episode: epNum
+    });
+  }
+}
+function unqueueMovie(tmdbId) {
+  if (!state.pendingPush || !tmdbId) return;
+  state.pendingPush.movies = state.pendingPush.movies.filter(id => id !== tmdbId);
+}
+function unqueueEpisode(showTmdbId, season, episode) {
+  if (!state.pendingPush || !showTmdbId) return;
+  state.pendingPush.episodes = state.pendingPush.episodes.filter(e =>
+    !(e.showTmdbId === showTmdbId && e.season === season && e.episode === episode)
+  );
+}
+
+async function resolveEpisodeTraktId(item, seasonNum, epNum) {
+  const season = item.seasons && item.seasons.find(s => s.number === seasonNum);
+  const ep = season && season.episodes && season.episodes.find(e => e.number === epNum);
+  if (ep && ep.traktId) return ep.traktId;
+  if (!item.tmdbId) return null;
+
+  try {
+    const res = await traktFetch('/shows/tmdb-' + item.tmdbId +
+      '/seasons/' + seasonNum + '/episodes/' + epNum);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.ids && data.ids.trakt) {
+      if (ep) { ep.traktId = data.ids.trakt; saveState(); }
+      return data.ids.trakt;
+    }
+  } catch (e) {
+    console.warn('Resolve traktId error:', e);
+  }
+  return null;
+}
+
+async function pushPendingToTrakt(silent) {
+  if (!localStorage.getItem('trakt_access_token')) {
+    if (!silent) alert('Primero conecta con Trakt.');
+    return false;
+  }
+  const pending = state.pendingPush || { movies: [], episodes: [] };
+  const total = pending.movies.length + pending.episodes.length;
+  if (total === 0) return false;
+
+  const btn = document.getElementById('traktPushBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Enviando ' + total + '...'; }
+
+  try {
+    const body = {};
+    if (pending.movies.length) {
+      body.movies = pending.movies.map(id => ({ ids: { tmdb: id } }));
+    }
+
+    const resolvedEpisodes = [];
+    const unresolvedEpisodes = [];
+    for (const ep of pending.episodes) {
+      const item = state.items.find(i => i.tmdbId === ep.showTmdbId && i.type === 'series');
+      if (!item) { unresolvedEpisodes.push(ep); continue; }
+      const tid = await resolveEpisodeTraktId(item, ep.season, ep.episode);
+      if (tid) resolvedEpisodes.push({ ep: ep, traktId: tid });
+      else unresolvedEpisodes.push(ep);
+    }
+    if (resolvedEpisodes.length) {
+      body.episodes = resolvedEpisodes.map(x => ({ ids: { trakt: x.traktId } }));
+    }
+
+    if (!Object.keys(body).length) {
+      if (!silent) alert('No se pudo resolver ningún elemento para enviar.');
+      return false;
+    }
+
+    const res = await traktFetch('/sync/history', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    });
+
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error('Error ' + res.status + ': ' + txt);
+    }
+
+    const result = await res.json();
+    console.log('Trakt sync result:', result);
+
+    // Clear what was pushed; keep unresolved for retry
+    state.pendingPush.movies = [];
+    state.pendingPush.episodes = unresolvedEpisodes;
+    saveState();
+    updateTraktUI();
+
+    if (silent) {
+      const status = document.getElementById('traktStatus');
+      if (status) {
+        const prev = status.textContent;
+        status.textContent = '✅ Enviado a Trakt';
+        status.style.color = 'var(--success)';
+        setTimeout(() => updateTraktUI(), 1500);
+      }
+    } else {
+      const added = ((result.added && result.added.movies) || 0) +
+                    ((result.added && result.added.episodes) || 0);
+      let msg = '✅ ' + added + ' elemento(s) añadido(s) a Trakt.';
+      if (unresolvedEpisodes.length) {
+        msg += '\n⚠️ ' + unresolvedEpisodes.length + ' episodio(s) sin resolver. Se reintentarán.';
+      }
+      alert(msg);
+    }
+    return true;
+  } catch (err) {
+    console.error('Push error:', err);
+    if (!silent) alert('Error al enviar a Trakt: ' + err.message);
+    return false;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      updateTraktUI();
+    }
+  }
+}
+
+function schedulePush(delayMs) {
+  if (!localStorage.getItem('trakt_access_token')) return;
+  if (pushTimer) clearTimeout(pushTimer);
+  const delay = typeof delayMs === 'number' ? delayMs : 2000;
+  pushTimer = setTimeout(() => {
+    const p = state.pendingPush || { movies: [], episodes: [] };
+    if (p.movies.length + p.episodes.length === 0) return;
+    pushPendingToTrakt(true); // silencioso
+  }, delay);
+}
+
+// ================================================================
+// SYNC DESDE TRAKT (Trakt → App)
 // ================================================================
 async function syncFromTrakt() {
   if (!localStorage.getItem('trakt_access_token')) {
@@ -443,7 +607,6 @@ async function syncFromTrakt() {
   if (btn) { btn.disabled = true; btn.textContent = '⏳ Descargando historial...'; }
 
   try {
-    // 1. Descargar historial paginado
     let allHistory = [];
     let page = 1, totalPages = 1;
     while (page <= totalPages) {
@@ -457,7 +620,6 @@ async function syncFromTrakt() {
       if (btn) btn.textContent = '⏳ Página ' + (page - 1) + '/' + totalPages + '...';
     }
 
-    // 2. Agrupar en películas y series
     const itemsMap = new Map();
     allHistory.forEach(entry => {
       if (entry.type === 'movie' && entry.movie) {
@@ -489,12 +651,16 @@ async function syncFromTrakt() {
         let season = item.seasons.find(x => x.number === e.season);
         if (!season) { season = { number: e.season, episodes: [] }; item.seasons.push(season); }
         let ep = season.episodes.find(x => x.number === e.number);
-        if (!ep) { ep = { number: e.number, watched: true }; season.episodes.push(ep); }
-        else ep.watched = true;
+        if (!ep) {
+          ep = { number: e.number, watched: true, traktId: (e.ids && e.ids.trakt) || null };
+          season.episodes.push(ep);
+        } else {
+          ep.watched = true;
+          if (e.ids && e.ids.trakt) ep.traktId = e.ids.trakt;
+        }
       }
     });
 
-    // 3. Enriquecer con TMDB (sinopsis + estructura completa)
     const items = Array.from(itemsMap.values());
     let enriched = 0;
     for (const item of items) {
@@ -506,7 +672,6 @@ async function syncFromTrakt() {
       } catch (e) { console.warn('Enrich falló:', item.title, e); }
     }
 
-    // 4. Ordenar
     items.forEach(item => {
       if (item.type === 'series') {
         item.seasons.sort((a, b) => a.number - b.number);
@@ -514,7 +679,6 @@ async function syncFromTrakt() {
       }
     });
 
-    // 5. Fusionar con existentes
     let added = 0;
     items.forEach(newItem => {
       const idx = state.items.findIndex(e =>
@@ -536,7 +700,10 @@ async function syncFromTrakt() {
               ns.episodes.forEach(ne => {
                 const ee = es.episodes.find(e => e.number === ne.number);
                 if (!ee) es.episodes.push(ne);
-                else if (ne.watched) ee.watched = true;
+                else {
+                  if (ne.watched) ee.watched = true;
+                  if (ne.traktId && !ee.traktId) ee.traktId = ne.traktId;
+                }
               });
             }
           });
@@ -548,6 +715,7 @@ async function syncFromTrakt() {
 
     saveState();
     render();
+    updateTraktUI();
     alert('✅ Sincronización completa.\n' + allHistory.length + ' entradas procesadas.\n' + added + ' títulos nuevos.');
   } catch (err) {
     console.error(err);
@@ -567,30 +735,42 @@ async function enrichFromTMDB(item) {
   if (TMDB_API_KEY === 'TU_API_KEY_TMDB') return;
 
   if (item.type === 'movie') {
-    const res = await fetch('https://api.themoviedb.org/3/movie/' + item.tmdbId + '?api_key=' + TMDB_API_KEY + '&language=es-ES');
+    const res = await fetch('https://api.themoviedb.org/3/movie/' + item.tmdbId +
+      '?api_key=' + TMDB_API_KEY + '&language=es-ES');
     if (res.ok) {
       const d = await res.json();
       item.synopsis = d.overview || item.synopsis;
     }
   } else {
-    const res = await fetch('https://api.themoviedb.org/3/tv/' + item.tmdbId + '?api_key=' + TMDB_API_KEY + '&language=es-ES');
+    const res = await fetch('https://api.themoviedb.org/3/tv/' + item.tmdbId +
+      '?api_key=' + TMDB_API_KEY + '&language=es-ES');
     if (res.ok) {
       const d = await res.json();
       item.synopsis = d.overview || item.synopsis;
 
-      const watchedSet = new Set();
-      item.seasons.forEach(s => s.episodes.forEach(e => {
-        if (e.watched) watchedSet.add(s.number + '_' + e.number);
-      }));
+      const epMap = new Map();
+      item.seasons.forEach(s => {
+        s.episodes.forEach(e => {
+          epMap.set(s.number + '_' + e.number, {
+            watched: e.watched,
+            traktId: e.traktId || null
+          });
+        });
+      });
 
       item.seasons = (d.seasons || [])
         .filter(s => s.season_number > 0)
         .map(s => ({
           number: s.season_number,
-          episodes: Array.from({ length: s.episode_count }, (_, i) => ({
-            number: i + 1,
-            watched: watchedSet.has(s.season_number + '_' + (i + 1))
-          }))
+          episodes: Array.from({ length: s.episode_count }, (_, i) => {
+            const key = s.season_number + '_' + (i + 1);
+            const existing = epMap.get(key);
+            return {
+              number: i + 1,
+              watched: existing ? existing.watched : false,
+              traktId: existing ? existing.traktId : null
+            };
+          })
         }));
     }
   }
@@ -605,7 +785,7 @@ document.getElementById('searchForm').addEventListener('submit', async (e) => {
   if (!query) return;
   const resultsDiv = document.getElementById('searchResults');
   if (TMDB_API_KEY === 'TU_API_KEY_TMDB') {
-    resultsDiv.innerHTML = '<p style="color:var(--danger)">Configura TMDB_API_KEY en el código.</p>';
+    resultsDiv.innerHTML = '<p style="color:var(--danger)">Configura TMDB_API_KEY.</p>';
     return;
   }
   resultsDiv.innerHTML = '<p style="color:var(--muted)">Buscando...</p>';
@@ -666,13 +846,16 @@ async function addFromTMDB(raw) {
   };
   if (item.type === 'series') {
     try {
-      const tvRes = await fetch('https://api.themoviedb.org/3/tv/' + raw.id + '?api_key=' + TMDB_API_KEY + '&language=es-ES');
+      const tvRes = await fetch('https://api.themoviedb.org/3/tv/' + raw.id +
+        '?api_key=' + TMDB_API_KEY + '&language=es-ES');
       const tvData = await tvRes.json();
       item.seasons = (tvData.seasons || [])
         .filter(s => s.season_number > 0)
         .map(s => ({
           number: s.season_number,
-          episodes: Array.from({ length: s.episode_count }, (_, i) => ({ number: i + 1, watched: false }))
+          episodes: Array.from({ length: s.episode_count }, (_, i) => ({
+            number: i + 1, watched: false, traktId: null
+          }))
         }));
     } catch (e) { console.warn('Temporadas:', e); }
   }
@@ -684,7 +867,7 @@ async function addFromTMDB(raw) {
 }
 
 // ================================================================
-// SINOPSIS DE EPISODIO (TMDB con caché)
+// SINOPSIS DE EPISODIO (TMDB)
 // ================================================================
 async function fetchSeasonEpisodes(tmdbId, seasonNum) {
   const base = 'https://api.themoviedb.org/3/tv/' + tmdbId + '/season/' + seasonNum +
@@ -708,7 +891,7 @@ async function fetchSeasonEpisodes(tmdbId, seasonNum) {
           e._fromEnglish = true;
         }
       });
-    } catch (err) { /* ignorar */ }
+    } catch (err) {}
   }
   return episodes;
 }
@@ -777,11 +960,11 @@ function copyEpisodeSynopsis(btn) {
 }
 
 // ================================================================
-// OMDb + TRADUCCIÓN
+// OMDb
 // ================================================================
 async function fetchSynopsisFromOMDb(item) {
   if (OMDB_API_KEY === 'TU_API_KEY_OMDB') {
-    alert('Configura OMDB_API_KEY en el código.');
+    alert('Configura OMDB_API_KEY.');
     return;
   }
   const query = encodeURIComponent(item.title);
@@ -808,37 +991,98 @@ async function fetchSynopsisFromOMDb(item) {
 }
 
 // ================================================================
-// LÓGICA LOCAL
+// LÓGICA LOCAL + COLA
 // ================================================================
 function isFullyWatched(item) {
   if (item.type === 'movie') return item.watched;
   if (!item.seasons.length) return false;
   return item.seasons.every(s => s.episodes.every(e => e.watched));
 }
+
 function toggleMovieWatched(id) {
   const item = state.items.find(i => i.id === id);
-  if (item) { item.watched = !item.watched; saveState(); render(); }
+  if (!item) return;
+  const was = item.watched;
+  item.watched = !item.watched;
+
+  if (item.watched && !was) {
+    queueMovieWatched(item);
+    schedulePush();
+  } else if (!item.watched && was) {
+    // Desmarcar: solo local. NUNCA se envía a Trakt.
+    unqueueMovie(item.tmdbId);
+  }
+
+  saveState();
+  render();
+  updateTraktUI();
 }
+
 function toggleEpisode(id, sNum, eNum) {
   const item = state.items.find(i => i.id === id);
   const season = item && item.seasons.find(s => s.number === sNum);
   const ep = season && season.episodes.find(e => e.number === eNum);
-  if (ep) { ep.watched = !ep.watched; saveState(); render(); }
+  if (!ep) return;
+  const was = ep.watched;
+  ep.watched = !ep.watched;
+
+  if (ep.watched && !was) {
+    queueEpisodeWatched(item, sNum, eNum);
+    schedulePush();
+  } else if (!ep.watched && was) {
+    unqueueEpisode(item.tmdbId, sNum, eNum);
+  }
+
+  saveState();
+  render();
+  updateTraktUI();
 }
+
 function toggleSeason(id, sNum) {
   const item = state.items.find(i => i.id === id);
   const season = item && item.seasons.find(s => s.number === sNum);
   if (!season) return;
-  const all = season.episodes.every(e => e.watched);
-  season.episodes.forEach(e => e.watched = !all);
-  saveState(); render();
+  const allW = season.episodes.every(e => e.watched);
+
+  if (allW) {
+    // Desmarcar: local only
+    season.episodes.forEach(e => {
+      e.watched = false;
+      unqueueEpisode(item.tmdbId, sNum, e.number);
+    });
+  } else {
+    // Marcar todos los que no estén
+    season.episodes.forEach(e => {
+      if (!e.watched) {
+        e.watched = true;
+        queueEpisodeWatched(item, sNum, e.number);
+      }
+    });
+    schedulePush();
+  }
+
+  saveState();
+  render();
+  updateTraktUI();
 }
+
 function deleteItem(id) {
   const item = state.items.find(i => i.id === id);
-  if (!item || !confirm('¿Eliminar "' + item.title + '"?')) return;
+  if (!item || !confirm('¿Eliminar "' + item.title + '"?\nSolo se borra localmente; Trakt no se modifica.')) return;
+  // Unqueue pending for this item
+  if (item.type === 'movie') {
+    unqueueMovie(item.tmdbId);
+  } else {
+    item.seasons.forEach(s => s.episodes.forEach(e => {
+      unqueueEpisode(item.tmdbId, s.number, e.number);
+    }));
+  }
   state.items = state.items.filter(i => i.id !== id);
-  saveState(); render();
+  saveState();
+  render();
+  updateTraktUI();
 }
+
 function copySynopsis(id, btn) {
   const item = state.items.find(i => i.id === id);
   const text = (item && item.synopsis) || '(sin sinopsis)';
@@ -853,6 +1097,7 @@ function copySynopsis(id, btn) {
     fallbackCopy(text, done);
   }
 }
+
 function fallbackCopy(text, cb) {
   const ta = document.createElement('textarea');
   ta.value = text;
@@ -863,6 +1108,7 @@ function fallbackCopy(text, cb) {
   try { document.execCommand('copy'); cb(); } catch (e) {}
   document.body.removeChild(ta);
 }
+
 async function changeSynopsisSource(id, source) {
   const item = state.items.find(i => i.id === id);
   if (!item) return;
@@ -919,7 +1165,7 @@ function renderItem(item) {
         '</div>' +
         '<div class="episodes">' + season.episodes.map(ep =>
           '<span class="ep-pair">' +
-          '<button class="ep ' + (ep.watched ? 'watched' : '') + '" onclick="toggleEpisode(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" title="Marcar/desmarcar visto">' + ep.number + '</button>' +
+          '<button class="ep ' + (ep.watched ? 'watched' : '') + '" onclick="toggleEpisode(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" title="Marcar/desmarcar visto (solo local al desmarcar)">' + ep.number + '</button>' +
           '<button class="ep-syn" onclick="showEpisodeSynopsis(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" title="Ver sinopsis del episodio">📖</button>' +
           '</span>'
         ).join('') + '</div>' +
@@ -956,9 +1202,6 @@ function render() {
     '<span><strong>' + (total - watched) + '</strong> pendientes</span>';
 }
 
-// ================================================================
-// FILTROS
-// ================================================================
 document.getElementById('filters').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-filter]');
   if (!btn) return;
@@ -974,8 +1217,14 @@ document.querySelectorAll('#filters button').forEach(btn =>
   btn.classList.toggle('active', btn.dataset.filter === state.filter));
 render();
 updateTraktUI();
+
 if (window.location.search.includes('code=') || window.location.search.includes('error=')) {
   handleTraktCallback();
+} else if (localStorage.getItem('trakt_access_token')) {
+  const p = state.pendingPush || { movies: [], episodes: [] };
+  if (p.movies.length + p.episodes.length > 0) {
+    schedulePush(3000); // reintentar pendientes al abrir
+  }
 }
 </script>
 </body>
