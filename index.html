@@ -553,22 +553,34 @@ async function pushPendingToTrakt(silent) {
 
   try {
     const body = {};
-    if (pending.movies.length) {
-      body.movies = pending.movies.map(id => ({ ids: { tmdb: id } }));
-    }
+if (pending.movies.length) {
+  body.movies = pending.movies.map(id => {
+    const item = state.items.find(i => i.tmdbId === id && i.type === 'movie');
+    const entry = { ids: { tmdb: id } };
+    if (item && item.watchedAt) entry.watched_at = item.watchedAt;
+    return entry;
+  });
+}
 
-    const resolvedEpisodes = [];
-    const unresolvedEpisodes = [];
-    for (const ep of pending.episodes) {
-      const item = state.items.find(i => i.tmdbId === ep.showTmdbId && i.type === 'series');
-      if (!item) { unresolvedEpisodes.push(ep); continue; }
-      const tid = await resolveEpisodeTraktId(item, ep.season, ep.episode);
-      if (tid) resolvedEpisodes.push({ ep: ep, traktId: tid });
-      else unresolvedEpisodes.push(ep);
-    }
-    if (resolvedEpisodes.length) {
-      body.episodes = resolvedEpisodes.map(x => ({ ids: { trakt: x.traktId } }));
-    }
+const resolvedEpisodes = [];
+const unresolvedEpisodes = [];
+for (const ep of pending.episodes) {
+  const item = state.items.find(i => i.tmdbId === ep.showTmdbId && i.type === 'series');
+  if (!item) { unresolvedEpisodes.push(ep); continue; }
+  const tid = await resolveEpisodeTraktId(item, ep.season, ep.episode);
+  if (tid) resolvedEpisodes.push({ ep: ep, traktId: tid });
+  else unresolvedEpisodes.push(ep);
+}
+if (resolvedEpisodes.length) {
+  body.episodes = resolvedEpisodes.map(x => {
+    const item = state.items.find(i => i.tmdbId === x.ep.showTmdbId && i.type === 'series');
+    const season = item && item.seasons && item.seasons.find(s => s.number === x.ep.season);
+    const ep = season && season.episodes && season.episodes.find(e => e.number === x.ep.episode);
+    const entry = { ids: { trakt: x.traktId } };
+    if (ep && ep.watchedAt) entry.watched_at = ep.watchedAt;
+    return entry;
+  });
+}
 
     if (!Object.keys(body).length) {
       if (!silent) alert('No se pudo resolver ningún elemento para enviar.');
