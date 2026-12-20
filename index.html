@@ -746,22 +746,24 @@ if (!ep) {
       } else {
         const existing = state.items[idx];
         if (newItem.type === 'movie') {
-          existing.watched = true;
-        } else {
-          newItem.seasons.forEach(ns => {
-            let es = existing.seasons.find(s => s.number === ns.number);
-            if (!es) { existing.seasons.push(ns); }
-            else {
-              ns.episodes.forEach(ne => {
-                const ee = es.episodes.find(e => e.number === ne.number);
-                if (!ee) es.episodes.push(ne);
-                else {
-                  if (ne.watched) ee.watched = true;
-                  if (ne.traktId && !ee.traktId) ee.traktId = ne.traktId;
-                }
-              });
-            }
-          });
+  existing.watched = true;
+  if (newItem.watchedAt) existing.watchedAt = newItem.watchedAt;
+} else {
+  newItem.seasons.forEach(ns => {
+    let es = existing.seasons.find(s => s.number === ns.number);
+    if (!es) { existing.seasons.push(ns); }
+    else {
+      ns.episodes.forEach(ne => {
+        const ee = es.episodes.find(e => e.number === ne.number);
+        if (!ee) es.episodes.push(ne);
+        else {
+          if (ne.watched) ee.watched = true;
+          if (ne.traktId && !ee.traktId) ee.traktId = ne.traktId;
+          if (ne.watchedAt) ee.watchedAt = ne.watchedAt;   // Trakt manda
+        }
+      });
+    }
+  });
           existing.seasons.sort((a, b) => a.number - b.number);
           existing.seasons.forEach(s => s.episodes.sort((a, b) => a.number - b.number));
         }
