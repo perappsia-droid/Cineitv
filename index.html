@@ -1195,7 +1195,9 @@ function renderItem(item) {
   const badge = item.type === 'movie'
     ? '<span class="badge">Película</span>'
     : '<span class="badge">Serie</span>';
-  const watchedBadge = isFullyWatched(item) ? ' <span class="badge watched">Vista</span>' : '';
+  const watchedBadge = isFullyWatched(item)
+  ? ' <span class="badge watched">Vista' + (item.watchedAt ? ' · ' + formatDate(item.watchedAt) : '') + '</span>'
+  : '';
 
   const sourceSelector = '<div class="source-selector">' +
     '<span>Fuente sinopsis:</span>' +
@@ -1225,7 +1227,7 @@ function renderItem(item) {
         '</div>' +
         '<div class="episodes">' + season.episodes.map(ep =>
           '<span class="ep-pair">' +
-          '<button class="ep ' + (ep.watched ? 'watched' : '') + '" onclick="toggleEpisode(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" title="Marcar/desmarcar visto (solo local al desmarcar)">' + ep.number + '</button>' +
+          ''<button class="ep ' + (ep.watched ? 'watched' : '') + '" onclick="toggleEpisode(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" title="' + (ep.watched ? 'Visto ' + formatDate(ep.watchedAt) + ' · ' : '') + 'Marcar/desmarcar (desmarcar = solo local)">' + ep.number + '</button>'<button class="ep ' + (ep.watched ? 'watched' : '') + '" onclick="toggleEpisode(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" title="Marcar/desmarcar visto (solo local al desmarcar)">' + ep.number + '</button>' +
           '<button class="ep-syn" onclick="showEpisodeSynopsis(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" title="Ver sinopsis del episodio">📖</button>' +
           '</span>'
         ).join('') + '</div>' +
