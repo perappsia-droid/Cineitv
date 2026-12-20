@@ -60,7 +60,7 @@
   .type-movie { background: rgba(251,191,36,.15); color: #fbbf24; }
   .type-tv { background: rgba(56,189,248,.15); color: var(--accent); }
 
-  .filters { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .filters { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
   .filters button {
     cursor: pointer; padding: 6px 12px; border-radius: 6px;
     border: 1px solid var(--border); background: #0b1220; color: var(--muted);
@@ -68,15 +68,36 @@
   .filters button.active {
     background: var(--accent); color: #0b1220; border-color: var(--accent); font-weight: 600;
   }
+  .local-filters {
+    display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;
+  }
+  .local-filters input, .local-filters select {
+    background: #0b1220; border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 6px 10px; font-size: .85rem; font-family: inherit;
+  }
+  .local-filters input { flex: 1; min-width: 160px; }
+  .local-filters input:focus, .local-filters select:focus {
+    outline: none; border-color: var(--accent);
+  }
   .stats {
     display: flex; gap: 16px; font-size: .85rem; color: var(--muted); margin-bottom: 16px;
   }
   .stats strong { color: var(--text); }
 
   .card {
+    display: flex; gap: 14px; align-items: flex-start;
     background: var(--card); border: 1px solid var(--border);
     border-radius: 12px; padding: 16px; margin-bottom: 12px;
   }
+  .card-poster {
+    width: 64px; height: 96px; object-fit: cover; border-radius: 6px;
+    background: #0b1220; flex-shrink: 0;
+  }
+  .card-poster.placeholder {
+    display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-weight: 700; font-size: 1.4rem;
+  }
+  .card-content { flex: 1; min-width: 0; }
   .card-header {
     display: flex; justify-content: space-between; gap: 12px; align-items: flex-start;
   }
@@ -95,13 +116,9 @@
     font-size: .78rem;
   }
   .ext-links a {
-    color: var(--accent);
-    text-decoration: none;
-    padding: 4px 10px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: #0b1220;
-    transition: .15s;
+    color: var(--accent); text-decoration: none;
+    padding: 4px 10px; border: 1px solid var(--border);
+    border-radius: 6px; background: #0b1220; transition: .15s;
   }
   .ext-links a:hover { border-color: var(--accent); background: var(--card-hover); }
 
@@ -178,14 +195,9 @@
     display: flex; gap: 8px; flex-wrap: wrap;
   }
   .date-input {
-    width: 100%;
-    background: #0b1220;
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-radius: 8px;
-    padding: 10px 12px;
-    font-size: 1rem;
-    font-family: inherit;
+    width: 100%; background: #0b1220; border: 1px solid var(--border);
+    color: var(--text); border-radius: 8px; padding: 10px 12px;
+    font-size: 1rem; font-family: inherit;
   }
   .dates-list { list-style: none; padding: 0; margin: 0 0 12px; }
   .dates-list li {
@@ -229,6 +241,22 @@
     <button data-filter="watched">Vistas</button>
     <button data-filter="pending">Pendientes</button>
   </div>
+
+  <div class="local-filters">
+    <input type="search" id="localSearch" placeholder="Filtrar por título..." oninput="onLocalSearch(this.value)">
+    <select id="typeFilter" onchange="onTypeFilter(this.value)">
+      <option value="all">Todos los tipos</option>
+      <option value="movie">Películas</option>
+      <option value="series">Series</option>
+    </select>
+    <select id="sortSelect" onchange="onSortChange(this.value)">
+      <option value="added">Añadidas recientemente</option>
+      <option value="title">Título (A-Z)</option>
+      <option value="year">Año (más reciente)</option>
+      <option value="watched">Vistas recientemente</option>
+    </select>
+  </div>
+
   <div class="stats" id="stats"></div>
   <div id="list"></div>
 </div>
@@ -300,9 +328,10 @@ const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
 // ESTADO
 // ================================================================
 const STORAGE_KEY = 'movieSeriesTracker_multi_v1';
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const TRAKT_API = 'https://api.trakt.tv';
 const IMG_BASE = 'https://image.tmdb.org/t/p/w92';
+const IMG_BASE_CARD = 'https://image.tmdb.org/t/p/w154';
 
 let state = loadState();
 let currentModalSynopsis = '';
@@ -317,6 +346,7 @@ function loadState() {
       let s = JSON.parse(raw);
       if (!s.pendingPush) s.pendingPush = { movies: [], episodes: [] };
       if (!s.syncLog) s.syncLog = [];
+      if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added' };
       s = migrateState(s);
       return s;
     }
@@ -325,6 +355,7 @@ function loadState() {
     items: [], filter: 'all',
     pendingPush: { movies: [], episodes: [] },
     syncLog: [],
+    localFilters: { q: '', type: 'all', sort: 'added' },
     schemaVersion: SCHEMA_VERSION
   };
 }
@@ -387,6 +418,13 @@ function migrateState(s) {
       });
     }
     s.schemaVersion = 3;
+  }
+  if (v < 4) {
+    if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added' };
+    (s.items || []).forEach(item => {
+      if (typeof item.poster === 'undefined') item.poster = null;
+    });
+    s.schemaVersion = 4;
   }
   return s;
 }
@@ -822,6 +860,7 @@ async function syncFromTrakt() {
             id: uid(), tmdbId: tmdb || null,
             type: 'movie', title: m.title, year: m.year,
             synopsis: '', synopsisSource: 'tmdb',
+            poster: null,
             watched: false, watchedAt: null, watchHistory: [],
             seasons: [], seasonsCache: {}
           };
@@ -840,6 +879,7 @@ async function syncFromTrakt() {
             id: uid(), tmdbId: tmdb || null,
             type: 'series', title: s.title, year: s.year,
             synopsis: '', synopsisSource: 'tmdb',
+            poster: null,
             watched: false, seasons: [], seasonsCache: {}
           };
           itemsMap.set(key, item);
@@ -907,6 +947,7 @@ async function syncFromTrakt() {
         added++;
       } else {
         const existing = state.items[idx];
+        if (newItem.poster && !existing.poster) existing.poster = newItem.poster;
         if (newItem.type === 'movie') {
           if (!existing.watchHistory) existing.watchHistory = [];
           (newItem.watchHistory || []).forEach(d => {
@@ -968,6 +1009,7 @@ async function enrichFromTMDB(item) {
     if (res.ok) {
       const d = await res.json();
       item.synopsis = d.overview || item.synopsis;
+      if (d.poster_path) item.poster = d.poster_path;
     }
   } else {
     const res = await fetch('https://api.themoviedb.org/3/tv/' + item.tmdbId +
@@ -975,6 +1017,7 @@ async function enrichFromTMDB(item) {
     if (res.ok) {
       const d = await res.json();
       item.synopsis = d.overview || item.synopsis;
+      if (d.poster_path) item.poster = d.poster_path;
 
       const epMap = new Map();
       item.seasons.forEach(s => {
@@ -1040,6 +1083,7 @@ function importBackup(event) {
         filter: state.filter || 'all',
         pendingPush: data.pendingPush || { movies: [], episodes: [] },
         syncLog: state.syncLog || [],
+        localFilters: state.localFilters || { q: '', type: 'all', sort: 'added' },
         schemaVersion: data.version || 1
       };
       state = migrateState(imported);
@@ -1106,7 +1150,7 @@ document.getElementById('searchForm').addEventListener('submit', async (e) => {
 });
 
 // ================================================================
-// AÑADIR DESDE TMDB (con refresco de series)
+// AÑADIR DESDE TMDB (con refresco y póster)
 // ================================================================
 async function addFromTMDB(raw) {
   const targetType = raw.type === 'movie' ? 'movie' : 'series';
@@ -1116,24 +1160,17 @@ async function addFromTMDB(raw) {
     if (targetType === 'series') {
       const ok = await refreshSeriesFromTMDB(existing);
       if (ok) {
-        // Mover la serie al principio de la lista
         state.items = state.items.filter(i => i.id !== existing.id);
         state.items.unshift(existing);
-
-        // Poner filtro en Todas
         state.filter = 'all';
         document.querySelectorAll('#filters button').forEach(b =>
           b.classList.toggle('active', b.dataset.filter === 'all'));
-
-        // Limpiar buscador
         document.getElementById('searchResults').innerHTML = '';
         document.getElementById('searchInput').value = '';
-
         saveState();
         render();
         updateTraktUI();
         window.scrollTo({ top: 0, behavior: 'smooth' });
-
         alert('Serie actualizada y movida arriba de tu lista. Ya puedes ver sus temporadas y episodios.');
       } else {
         alert('Ya está en tu lista, pero no se pudo actualizar desde TMDB.');
@@ -1150,6 +1187,7 @@ async function addFromTMDB(raw) {
     title: raw.title, year: raw.year,
     synopsis: raw.synopsis_es || '',
     synopsisSource: 'tmdb',
+    poster: raw.poster || null,
     watched: false, watchedAt: null, watchHistory: [],
     seasons: [], seasonsCache: {}
   };
@@ -1159,7 +1197,6 @@ async function addFromTMDB(raw) {
   }
 
   state.items.unshift(item);
-
   state.filter = 'all';
   document.querySelectorAll('#filters button').forEach(b =>
     b.classList.toggle('active', b.dataset.filter === 'all'));
@@ -1181,6 +1218,7 @@ async function refreshSeriesFromTMDB(item) {
     const tvData = await tvRes.json();
 
     if (!item.synopsis && tvData.overview) item.synopsis = tvData.overview;
+    if (tvData.poster_path) item.poster = tvData.poster_path;
 
     const epMap = new Map();
     (item.seasons || []).forEach(s => {
@@ -1360,11 +1398,8 @@ function openHistoryModal(itemId, sNum, eNum) {
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
   let title;
-  if (item.type === 'movie') {
-    title = item.title + (item.year ? ' (' + item.year + ')' : '');
-  } else {
-    title = item.title + ' · T' + sNum + 'E' + eNum;
-  }
+  if (item.type === 'movie') title = item.title + (item.year ? ' (' + item.year + ')' : '');
+  else title = item.title + ' · T' + sNum + 'E' + eNum;
   document.getElementById('historyModalTitle').textContent = title;
   document.getElementById('newDateInput').value = toLocalInputValue(new Date());
   renderHistoryList();
@@ -1422,10 +1457,7 @@ function removeDateFromHistoryModal(isoDate) {
 // OMDb
 // ================================================================
 async function fetchSynopsisFromOMDb(item) {
-  if (OMDB_API_KEY === 'TU_API_KEY_OMDB') {
-    alert('Configura OMDB_API_KEY.');
-    return;
-  }
+  if (OMDB_API_KEY === 'TU_API_KEY_OMDB') { alert('Configura OMDB_API_KEY.'); return; }
   const query = encodeURIComponent(item.title);
   const omdbUrl = 'https://www.omdbapi.com/?apikey=' + OMDB_API_KEY +
     '&t=' + query + '&y=' + item.year + '&plot=full';
@@ -1459,10 +1491,7 @@ async function fetchSynopsisFromTrakt(item) {
   const url = TRAKT_API + '/' + endpoint + '/tmdb-' + item.tmdbId + '/translations/es';
   try {
     const res = await fetch(url, {
-      headers: {
-        'trakt-api-version': '2',
-        'trakt-api-key': TRAKT_CLIENT_ID
-      }
+      headers: { 'trakt-api-version': '2', 'trakt-api-key': TRAKT_CLIENT_ID }
     });
     if (!res.ok) { alert('Trakt no devolvió traducción (' + res.status + ').'); return; }
     const data = await res.json();
@@ -1492,20 +1521,13 @@ async function fetchSynopsisFromWikipedia(item) {
     const searchRes = await fetch(searchUrl);
     const searchData = await searchRes.json();
     const hits = searchData.query && searchData.query.search;
-    if (!hits || !hits.length) {
-      alert('Wikipedia no encontró este título.');
-      return;
-    }
+    if (!hits || !hits.length) { alert('Wikipedia no encontró este título.'); return; }
     const pageTitle = hits[0].title;
-    const summaryUrl = 'https://es.wikipedia.org/api/rest_v1/page/summary/' +
-      encodeURIComponent(pageTitle);
+    const summaryUrl = 'https://es.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(pageTitle);
     const sumRes = await fetch(summaryUrl);
     const sumData = await sumRes.json();
     const extract = sumData.extract;
-    if (!extract) {
-      alert('Wikipedia no tiene extracto para este título.');
-      return;
-    }
+    if (!extract) { alert('Wikipedia no tiene extracto para este título.'); return; }
     item.synopsis = extract;
     item.synopsisSource = 'wikipedia';
     saveState(); render();
@@ -1523,34 +1545,23 @@ function isFullyWatched(item) {
   if (!item.seasons.length) return false;
   return item.seasons.every(s => s.episodes.every(e => e.watched));
 }
-
 function movieAction(itemId) {
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
-  if (item.watched) {
-    openHistoryModal(itemId, null, null);
-    return;
-  }
+  if (item.watched) { openHistoryModal(itemId, null, null); return; }
   openDateModal('Marcar "' + item.title + '" como vista', new Date(), function(iso) {
     addDateToItem(itemId, null, null, iso);
   });
 }
-
 function episodeAction(itemId, sNum, eNum) {
   const item = state.items.find(i => i.id === itemId);
   const season = item && item.seasons.find(s => s.number === sNum);
   const ep = season && season.episodes.find(e => e.number === eNum);
   if (!ep) return;
-  if (ep.watched) {
-    openHistoryModal(itemId, sNum, eNum);
-    return;
-  }
+  if (ep.watched) { openHistoryModal(itemId, sNum, eNum); return; }
   openDateModal('Marcar ' + item.title + ' T' + sNum + 'E' + eNum + ' como visto',
-    new Date(), function(iso) {
-      addDateToItem(itemId, sNum, eNum, iso);
-    });
+    new Date(), function(iso) { addDateToItem(itemId, sNum, eNum, iso); });
 }
-
 function addDateToItem(itemId, sNum, eNum, isoDate) {
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
@@ -1576,11 +1587,8 @@ function addDateToItem(itemId, sNum, eNum, isoDate) {
     queueEpisodeWatched(item, sNum, eNum, isoDate);
     schedulePush();
   }
-  saveState();
-  render();
-  updateTraktUI();
+  saveState(); render(); updateTraktUI();
 }
-
 function removeDateFromItem(itemId, sNum, eNum, isoDate) {
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
@@ -1598,11 +1606,8 @@ function removeDateFromItem(itemId, sNum, eNum, isoDate) {
     ep.watchedAt = ep.watchHistory[0] || null;
     unqueueEpisodeDate(item.tmdbId, sNum, eNum, isoDate);
   }
-  saveState();
-  render();
-  updateTraktUI();
+  saveState(); render(); updateTraktUI();
 }
-
 function deleteItem(id) {
   const item = state.items.find(i => i.id === id);
   if (!item || !confirm('¿Eliminar "' + item.title + '"?\nSolo se borra localmente; Trakt no se modifica.')) return;
@@ -1614,47 +1619,30 @@ function deleteItem(id) {
     }));
   }
   state.items = state.items.filter(i => i.id !== id);
-  saveState();
-  render();
-  updateTraktUI();
+  saveState(); render(); updateTraktUI();
 }
-
 function copySynopsis(id, btn) {
   const item = state.items.find(i => i.id === id);
   const text = (item && item.synopsis) || '(sin sinopsis)';
-  const done = () => {
-    const o = btn.textContent;
-    btn.textContent = '✅ ¡Copiado!';
-    setTimeout(() => btn.textContent = o, 1200);
-  };
+  const done = () => { const o = btn.textContent; btn.textContent = '✅ ¡Copiado!'; setTimeout(() => btn.textContent = o, 1200); };
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
-  } else {
-    fallbackCopy(text, done);
-  }
+  } else fallbackCopy(text, done);
 }
-
 function fallbackCopy(text, cb) {
   const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.style.position = 'fixed';
-  ta.style.opacity = '0';
-  document.body.appendChild(ta);
-  ta.select();
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
   try { document.execCommand('copy'); cb(); } catch (e) {}
   document.body.removeChild(ta);
 }
-
 async function changeSynopsisSource(id, source) {
   const item = state.items.find(i => i.id === id);
   if (!item) return;
-  if (source === 'omdb') {
-    await fetchSynopsisFromOMDb(item);
-  } else if (source === 'trakt') {
-    await fetchSynopsisFromTrakt(item);
-  } else if (source === 'wikipedia') {
-    await fetchSynopsisFromWikipedia(item);
-  } else if (source === 'tmdb' && item.tmdbId) {
+  if (source === 'omdb') await fetchSynopsisFromOMDb(item);
+  else if (source === 'trakt') await fetchSynopsisFromTrakt(item);
+  else if (source === 'wikipedia') await fetchSynopsisFromWikipedia(item);
+  else if (source === 'tmdb' && item.tmdbId) {
     try {
       const endpoint = item.type === 'movie' ? 'movie' : 'tv';
       const url = 'https://api.themoviedb.org/3/' + endpoint + '/' + item.tmdbId +
@@ -1717,11 +1705,8 @@ function renderItem(item) {
     const count = (item.watchHistory || []).length;
     let btnText;
     if (!item.watched) btnText = '▶ Marcar como vista';
-    else {
-      btnText = '✅ Vista' +
-        (item.watchedAt ? ' · ' + formatDate(item.watchedAt) : '') +
-        (count > 1 ? ' (' + count + ' fechas)' : '');
-    }
+    else btnText = '✅ Vista' + (item.watchedAt ? ' · ' + formatDate(item.watchedAt) : '') +
+      (count > 1 ? ' (' + count + ' fechas)' : '');
     body = '<div class="card-actions">' +
       '<button class="' + (item.watched ? 'btn-success' : '') + '" onclick="movieAction(\'' + item.id + '\')">' +
       btnText + '</button>' +
@@ -1756,32 +1741,79 @@ function renderItem(item) {
     ? '<p class="synopsis">' + esc(item.synopsis) + '</p>'
     : '<p class="synopsis" style="font-style:italic;">Sin sinopsis. Cambia la fuente.</p>';
 
+  let posterHtml;
+  if (item.poster) {
+    posterHtml = '<img class="card-poster" src="' + IMG_BASE_CARD + item.poster + '" alt="">';
+  } else {
+    posterHtml = '<div class="card-poster placeholder">' + esc((item.title || '?').slice(0, 1).toUpperCase()) + '</div>';
+  }
+
   return '<div class="card">' +
-    '<div class="card-header">' +
-    '<div><h3 class="card-title">' + esc(item.title) + ' ' + (item.year ? '(' + esc(item.year) + ')' : '') + '</h3>' + badge + watchedBadge + '</div>' +
-    '<button class="btn-danger" onclick="deleteItem(\'' + item.id + '\')">🗑️</button>' +
+    posterHtml +
+    '<div class="card-content">' +
+      '<div class="card-header">' +
+        '<div><h3 class="card-title">' + esc(item.title) + ' ' + (item.year ? '(' + esc(item.year) + ')' : '') + '</h3>' + badge + watchedBadge + '</div>' +
+        '<button class="btn-danger" onclick="deleteItem(\'' + item.id + '\')">🗑️</button>' +
+      '</div>' +
+      synopsisHtml +
+      buildExternalLinks(item) +
+      sourceSelector +
+      body +
     '</div>' +
-    synopsisHtml +
-    buildExternalLinks(item) +
-    sourceSelector +
-    body +
-    '</div>';
+  '</div>';
+}
+
+function getFilteredItems() {
+  let items = state.items.slice();
+  if (state.filter === 'watched') items = items.filter(isFullyWatched);
+  else if (state.filter === 'pending') items = items.filter(i => !isFullyWatched(i));
+
+  const lf = state.localFilters || { q: '', type: 'all', sort: 'added' };
+
+  if (lf.type !== 'all') items = items.filter(i => i.type === lf.type);
+
+  const q = (lf.q || '').trim().toLowerCase();
+  if (q) items = items.filter(i => (i.title || '').toLowerCase().includes(q));
+
+  if (lf.sort === 'title') {
+    items.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'es'));
+  } else if (lf.sort === 'year') {
+    items.sort((a, b) => (parseInt(b.year) || 0) - (parseInt(a.year) || 0));
+  } else if (lf.sort === 'watched') {
+    items.sort((a, b) => new Date(b.watchedAt || 0) - new Date(a.watchedAt || 0));
+  }
+  return items;
 }
 
 function render() {
-  let items = state.items;
-  if (state.filter === 'watched') items = items.filter(isFullyWatched);
-  else if (state.filter === 'pending') items = items.filter(i => !isFullyWatched(i));
+  const items = getFilteredItems();
   const list = document.getElementById('list');
   list.innerHTML = items.length
     ? items.map(renderItem).join('')
-    : '<p style="color:var(--muted);text-align:center;">No hay elementos.</p>';
+    : '<p style="color:var(--muted);text-align:center;">No hay elementos con esos filtros.</p>';
+
   const total = state.items.length;
   const watched = state.items.filter(isFullyWatched).length;
   document.getElementById('stats').innerHTML =
     '<span><strong>' + total + '</strong> en total</span>' +
     '<span><strong>' + watched + '</strong> vistas</span>' +
     '<span><strong>' + (total - watched) + '</strong> pendientes</span>';
+}
+
+function onLocalSearch(v) {
+  if (!state.localFilters) state.localFilters = { q: '', type: 'all', sort: 'added' };
+  state.localFilters.q = v;
+  saveState(); render();
+}
+function onTypeFilter(v) {
+  if (!state.localFilters) state.localFilters = { q: '', type: 'all', sort: 'added' };
+  state.localFilters.type = v;
+  saveState(); render();
+}
+function onSortChange(v) {
+  if (!state.localFilters) state.localFilters = { q: '', type: 'all', sort: 'added' };
+  state.localFilters.sort = v;
+  saveState(); render();
 }
 
 document.getElementById('filters').addEventListener('click', (e) => {
@@ -1795,8 +1827,17 @@ document.getElementById('filters').addEventListener('click', (e) => {
 // ================================================================
 // INICIO
 // ================================================================
+const lfInit = state.localFilters || { q: '', type: 'all', sort: 'added' };
+const lsEl = document.getElementById('localSearch');
+if (lsEl) lsEl.value = lfInit.q || '';
+const tfEl = document.getElementById('typeFilter');
+if (tfEl) tfEl.value = lfInit.type || 'all';
+const ssEl = document.getElementById('sortSelect');
+if (ssEl) ssEl.value = lfInit.sort || 'added';
+
 document.querySelectorAll('#filters button').forEach(btn =>
   btn.classList.toggle('active', btn.dataset.filter === state.filter));
+
 render();
 updateTraktUI();
 
