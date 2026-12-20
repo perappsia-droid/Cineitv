@@ -809,11 +809,10 @@ async function enrichFromTMDB(item) {
       item.seasons.forEach(s => {
         s.episodes.forEach(e => {
           epMap.set(s.number + '_' + e.number, {
-            watched: e.watched,
-            traktId: e.traktId || null
-          });
-        });
-      });
+  watched: e.watched,
+  traktId: e.traktId || null,
+  watchedAt: e.watchedAt || null
+});
 
       item.seasons = (d.seasons || [])
         .filter(s => s.season_number > 0)
