@@ -236,16 +236,44 @@ let state = loadState();
 let currentModalSynopsis = '';
 let pushTimer = null;
 
+const SCHEMA_VERSION = 2;
+
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const s = JSON.parse(raw);
+      let s = JSON.parse(raw);
       if (!s.pendingPush) s.pendingPush = { movies: [], episodes: [] };
+      s = migrateState(s);
       return s;
     }
   } catch (e) {}
-  return { items: [], filter: 'all', pendingPush: { movies: [], episodes: [] } };
+  return {
+    items: [], filter: 'all',
+    pendingPush: { movies: [], episodes: [] },
+    schemaVersion: SCHEMA_VERSION
+  };
+}
+
+function migrateState(s) {
+  const v = s.schemaVersion || 1;
+  if (v < 2) {
+    // v1 -> v2: añadir watchedAt a lo que ya esté marcado como visto
+    const now = new Date().toISOString();
+    (s.items || []).forEach(item => {
+      if (item.type === 'movie' && item.watched && !item.watchedAt) {
+        item.watchedAt = now;
+      } else if (item.seasons) {
+        item.seasons.forEach(season => {
+          (season.episodes || []).forEach(ep => {
+            if (ep.watched && !ep.watchedAt) ep.watchedAt = now;
+          });
+        });
+      }
+    });
+    s.schemaVersion = 2;
+  }
+  return s;
 }
 function saveState() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
