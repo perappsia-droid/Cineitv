@@ -705,15 +705,16 @@ async function syncFromTrakt() {
         let season = item.seasons.find(x => x.number === e.season);
         if (!season) { season = { number: e.season, episodes: [] }; item.seasons.push(season); }
         let ep = season.episodes.find(x => x.number === e.number);
-        if (!ep) {
-          ep = { number: e.number, watched: true, traktId: (e.ids && e.ids.trakt) || null };
-          season.episodes.push(ep);
-        } else {
-          ep.watched = true;
-          if (e.ids && e.ids.trakt) ep.traktId = e.ids.trakt;
-        }
-      }
-    });
+if (!ep) {
+  ep = { number: e.number, watched: true,
+         traktId: (e.ids && e.ids.trakt) || null,
+         watchedAt: entry.watched_at || null };
+  season.episodes.push(ep);
+} else {
+  ep.watched = true;
+  if (e.ids && e.ids.trakt) ep.traktId = e.ids.trakt;
+  if (entry.watched_at) ep.watchedAt = entry.watched_at;
+}
 
     const items = Array.from(itemsMap.values());
     let enriched = 0;
