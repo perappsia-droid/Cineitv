@@ -822,10 +822,11 @@ async function enrichFromTMDB(item) {
             const key = s.season_number + '_' + (i + 1);
             const existing = epMap.get(key);
             return {
-              number: i + 1,
-              watched: existing ? existing.watched : false,
-              traktId: existing ? existing.traktId : null
-            };
+  number: i + 1,
+  watched: existing ? existing.watched : false,
+  traktId: existing ? existing.traktId : null,
+  watchedAt: existing ? existing.watchedAt : null
+};
           })
         }));
     }
