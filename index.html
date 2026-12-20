@@ -911,8 +911,8 @@ async function addFromTMDB(raw) {
         .map(s => ({
           number: s.season_number,
           episodes: Array.from({ length: s.episode_count }, (_, i) => ({
-            number: i + 1, watched: false, traktId: null
-          }))
+  number: i + 1, watched: false, traktId: null, watchedAt: null
+}))
         }));
     } catch (e) { console.warn('Temporadas:', e); }
   }
