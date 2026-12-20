@@ -90,6 +90,21 @@
     white-space: pre-wrap; color: var(--muted); font-size: .9rem;
     margin: 10px 0; line-height: 1.5;
   }
+  .ext-links {
+    display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0;
+    font-size: .78rem;
+  }
+  .ext-links a {
+    color: var(--accent);
+    text-decoration: none;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: #0b1220;
+    transition: .15s;
+  }
+  .ext-links a:hover { border-color: var(--accent); background: var(--card-hover); }
+
   .card-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   button {
     cursor: pointer; font-family: inherit; font-size: .9rem;
@@ -218,7 +233,6 @@
   <div id="list"></div>
 </div>
 
-<!-- Modal sinopsis episodio -->
 <div id="epModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeModal()">
   <div class="modal">
     <div class="modal-header">
@@ -236,7 +250,6 @@
   </div>
 </div>
 
-<!-- Modal fecha de visionado -->
 <div id="dateModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeDateModal()">
   <div class="modal">
     <div class="modal-header">
@@ -255,7 +268,6 @@
   </div>
 </div>
 
-<!-- Modal historial de fechas -->
 <div id="historyModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeHistoryModal()">
   <div class="modal">
     <div class="modal-header">
@@ -279,9 +291,9 @@
 // ================================================================
 // ⚙️ CONFIGURACIÓN — MODIFICA SOLO ESTAS 3 LÍNEAS CON TUS CLAVES
 // ================================================================
-const TMDB_API_KEY       = '3f7ebffbc5c6ee3cb20ab2d79c161558';
-const OMDB_API_KEY       = '424b9804';
-const TRAKT_CLIENT_ID    = 'WUe1iy_OvDISw1YLi7nmxJqT1d5fPmNNV3V8hu1VRtA';
+const TMDB_API_KEY       = 'TU_API_KEY_TMDB';
+const OMDB_API_KEY       = 'TU_API_KEY_OMDB';
+const TRAKT_CLIENT_ID    = 'TU_CLIENT_ID_TRAKT';
 const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
 
 // ================================================================
@@ -319,7 +331,6 @@ function loadState() {
 
 function migrateState(s) {
   const v = s.schemaVersion || 1;
-
   if (v < 2) {
     const now = new Date().toISOString();
     (s.items || []).forEach(item => {
@@ -334,7 +345,6 @@ function migrateState(s) {
     });
     s.schemaVersion = 2;
   }
-
   if (v < 3) {
     const now = new Date().toISOString();
     (s.items || []).forEach(item => {
@@ -851,7 +861,6 @@ async function syncFromTrakt() {
       }
     });
 
-    // Normalizar
     itemsMap.forEach(item => {
       if (item.type === 'movie') {
         item.watchHistory.sort((a, b) => new Date(b) - new Date(a));
@@ -1097,43 +1106,93 @@ document.getElementById('searchForm').addEventListener('submit', async (e) => {
 });
 
 // ================================================================
-// AÑADIR DESDE TMDB
+// AÑADIR DESDE TMDB (con refresco de series)
 // ================================================================
 async function addFromTMDB(raw) {
-  if (state.items.some(i => i.tmdbId === raw.id && i.type === (raw.type === 'movie' ? 'movie' : 'series'))) {
-    alert('Ya está en tu lista.');
+  const targetType = raw.type === 'movie' ? 'movie' : 'series';
+  const existing = state.items.find(i => i.tmdbId === raw.id && i.type === targetType);
+
+  if (existing) {
+    if (targetType === 'series') {
+      const ok = await refreshSeriesFromTMDB(existing);
+      alert(ok ? 'Serie actualizada desde TMDB con todas sus temporadas.' : 'Ya está en tu lista.');
+    } else {
+      alert('Ya está en tu lista.');
+    }
     return;
   }
+
   const item = {
     id: uid(), tmdbId: raw.id,
-    type: raw.type === 'movie' ? 'movie' : 'series',
+    type: targetType,
     title: raw.title, year: raw.year,
     synopsis: raw.synopsis_es || '',
     synopsisSource: 'tmdb',
     watched: false, watchedAt: null, watchHistory: [],
     seasons: [], seasonsCache: {}
   };
+
   if (item.type === 'series') {
-    try {
-      const tvRes = await fetch('https://api.themoviedb.org/3/tv/' + raw.id +
-        '?api_key=' + TMDB_API_KEY + '&language=es-ES');
-      const tvData = await tvRes.json();
-      item.seasons = (tvData.seasons || [])
-        .filter(s => s.season_number > 0)
-        .map(s => ({
-          number: s.season_number,
-          episodes: Array.from({ length: s.episode_count }, (_, i) => ({
-            number: i + 1, watched: false, traktId: null,
-            watchedAt: null, watchHistory: []
-          }))
-        }));
-    } catch (e) { console.warn('Temporadas:', e); }
+    await refreshSeriesFromTMDB(item);
   }
+
   state.items.unshift(item);
   saveState();
   render();
   document.getElementById('searchResults').innerHTML = '';
   document.getElementById('searchInput').value = '';
+}
+
+async function refreshSeriesFromTMDB(item) {
+  if (!item.tmdbId) return false;
+  if (TMDB_API_KEY === 'TU_API_KEY_TMDB') { alert('Configura TMDB_API_KEY.'); return false; }
+  try {
+    const tvRes = await fetch('https://api.themoviedb.org/3/tv/' + item.tmdbId +
+      '?api_key=' + TMDB_API_KEY + '&language=es-ES');
+    if (!tvRes.ok) throw new Error('TMDB ' + tvRes.status);
+    const tvData = await tvRes.json();
+
+    if (!item.synopsis && tvData.overview) item.synopsis = tvData.overview;
+
+    const epMap = new Map();
+    (item.seasons || []).forEach(s => {
+      (s.episodes || []).forEach(e => {
+        epMap.set(s.number + '_' + e.number, {
+          watched: e.watched,
+          traktId: e.traktId || null,
+          watchedAt: e.watchedAt || null,
+          watchHistory: e.watchHistory || []
+        });
+      });
+    });
+
+    item.seasons = (tvData.seasons || [])
+      .filter(s => s.season_number > 0)
+      .map(s => ({
+        number: s.season_number,
+        episodes: Array.from({ length: s.episode_count }, (_, i) => {
+          const key = s.season_number + '_' + (i + 1);
+          const ex = epMap.get(key);
+          return {
+            number: i + 1,
+            watched: ex ? ex.watched : false,
+            traktId: ex ? ex.traktId : null,
+            watchedAt: ex ? ex.watchedAt : null,
+            watchHistory: ex ? ex.watchHistory : []
+          };
+        })
+      }));
+
+    item.seasons.sort((a, b) => a.number - b.number);
+    item.seasons.forEach(s => s.episodes.sort((a, b) => a.number - b.number));
+
+    saveState();
+    render();
+    return true;
+  } catch (e) {
+    console.warn('refreshSeriesFromTMDB:', e);
+    return false;
+  }
 }
 
 // ================================================================
@@ -1238,7 +1297,6 @@ function toLocalInputValue(date) {
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
     'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
 }
-
 function openDateModal(title, defaultISO, callback) {
   dateModalCallback = callback;
   document.getElementById('dateModalTitle').textContent = title;
@@ -1273,28 +1331,23 @@ function openHistoryModal(itemId, sNum, eNum) {
   historyModalContext = { itemId, sNum, eNum };
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
-
   let title;
   if (item.type === 'movie') {
     title = item.title + (item.year ? ' (' + item.year + ')' : '');
   } else {
     title = item.title + ' · T' + sNum + 'E' + eNum;
   }
-
   document.getElementById('historyModalTitle').textContent = title;
   document.getElementById('newDateInput').value = toLocalInputValue(new Date());
   renderHistoryList();
-
   document.getElementById('historyModalBackdrop').hidden = false;
   document.body.style.overflow = 'hidden';
 }
-
 function renderHistoryList() {
   if (!historyModalContext) return;
   const { itemId, sNum, eNum } = historyModalContext;
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
-
   let hist;
   if (item.type === 'movie') hist = item.watchHistory || [];
   else {
@@ -1302,7 +1355,6 @@ function renderHistoryList() {
     const ep = season && season.episodes.find(e => e.number === eNum);
     hist = (ep && ep.watchHistory) || [];
   }
-
   const list = document.getElementById('historyList');
   if (!hist.length) {
     list.innerHTML = '<li style="color:var(--muted);justify-content:center;">Sin fechas registradas.</li>';
@@ -1314,13 +1366,11 @@ function renderHistoryList() {
     '</li>'
   ).join('');
 }
-
 function closeHistoryModal() {
   document.getElementById('historyModalBackdrop').hidden = true;
   document.body.style.overflow = '';
   historyModalContext = null;
 }
-
 function addDateFromHistoryModal() {
   if (!historyModalContext) return;
   const val = document.getElementById('newDateInput').value;
@@ -1333,7 +1383,6 @@ function addDateFromHistoryModal() {
   document.getElementById('newDateInput').value = toLocalInputValue(new Date());
   renderHistoryList();
 }
-
 function removeDateFromHistoryModal(isoDate) {
   if (!historyModalContext) return;
   const { itemId, sNum, eNum } = historyModalContext;
@@ -1373,7 +1422,73 @@ async function fetchSynopsisFromOMDb(item) {
 }
 
 // ================================================================
-// LÓGICA DE VISIONADO (MULTI-FECHA)
+// TRAKT (traducción es)
+// ================================================================
+async function fetchSynopsisFromTrakt(item) {
+  if (!item.tmdbId) { alert('Sin TMDB ID.'); return; }
+  if (TRAKT_CLIENT_ID === 'TU_CLIENT_ID_TRAKT') { alert('Configura TRAKT_CLIENT_ID.'); return; }
+  const endpoint = item.type === 'movie' ? 'movies' : 'shows';
+  const url = TRAKT_API + '/' + endpoint + '/tmdb-' + item.tmdbId + '/translations/es';
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'trakt-api-version': '2',
+        'trakt-api-key': TRAKT_CLIENT_ID
+      }
+    });
+    if (!res.ok) { alert('Trakt no devolvió traducción (' + res.status + ').'); return; }
+    const data = await res.json();
+    const translation = Array.isArray(data) ? data[0] : data;
+    if (!translation || !translation.overview) {
+      alert('Trakt no tiene sinopsis en español para este título.');
+      return;
+    }
+    item.synopsis = translation.overview;
+    item.synopsisSource = 'trakt';
+    saveState(); render();
+  } catch (e) {
+    alert('Error al consultar Trakt.');
+    console.error(e);
+  }
+}
+
+// ================================================================
+// WIKIPEDIA (ES)
+// ================================================================
+async function fetchSynopsisFromWikipedia(item) {
+  try {
+    const hint = item.type === 'movie' ? 'película' : 'serie de televisión';
+    const query = item.title + (item.year ? ' ' + item.year : '') + ' ' + hint;
+    const searchUrl = 'https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=' +
+      encodeURIComponent(query) + '&format=json&origin=*&srlimit=1';
+    const searchRes = await fetch(searchUrl);
+    const searchData = await searchRes.json();
+    const hits = searchData.query && searchData.query.search;
+    if (!hits || !hits.length) {
+      alert('Wikipedia no encontró este título.');
+      return;
+    }
+    const pageTitle = hits[0].title;
+    const summaryUrl = 'https://es.wikipedia.org/api/rest_v1/page/summary/' +
+      encodeURIComponent(pageTitle);
+    const sumRes = await fetch(summaryUrl);
+    const sumData = await sumRes.json();
+    const extract = sumData.extract;
+    if (!extract) {
+      alert('Wikipedia no tiene extracto para este título.');
+      return;
+    }
+    item.synopsis = extract;
+    item.synopsisSource = 'wikipedia';
+    saveState(); render();
+  } catch (e) {
+    alert('Error al consultar Wikipedia.');
+    console.error(e);
+  }
+}
+
+// ================================================================
+// LÓGICA DE VISIONADO
 // ================================================================
 function isFullyWatched(item) {
   if (item.type === 'movie') return !!item.watched;
@@ -1398,7 +1513,6 @@ function episodeAction(itemId, sNum, eNum) {
   const season = item && item.seasons.find(s => s.number === sNum);
   const ep = season && season.episodes.find(e => e.number === eNum);
   if (!ep) return;
-
   if (ep.watched) {
     openHistoryModal(itemId, sNum, eNum);
     return;
@@ -1412,13 +1526,9 @@ function episodeAction(itemId, sNum, eNum) {
 function addDateToItem(itemId, sNum, eNum, isoDate) {
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
-
   if (item.type === 'movie') {
     if (!item.watchHistory) item.watchHistory = [];
-    if (item.watchHistory.includes(isoDate)) {
-      alert('Esa fecha ya está registrada.');
-      return;
-    }
+    if (item.watchHistory.includes(isoDate)) { alert('Esa fecha ya está registrada.'); return; }
     item.watchHistory.push(isoDate);
     item.watchHistory.sort((a, b) => new Date(b) - new Date(a));
     item.watched = true;
@@ -1430,10 +1540,7 @@ function addDateToItem(itemId, sNum, eNum, isoDate) {
     const ep = season && season.episodes.find(e => e.number === eNum);
     if (!ep) return;
     if (!ep.watchHistory) ep.watchHistory = [];
-    if (ep.watchHistory.includes(isoDate)) {
-      alert('Esa fecha ya está registrada.');
-      return;
-    }
+    if (ep.watchHistory.includes(isoDate)) { alert('Esa fecha ya está registrada.'); return; }
     ep.watchHistory.push(isoDate);
     ep.watchHistory.sort((a, b) => new Date(b) - new Date(a));
     ep.watched = true;
@@ -1449,7 +1556,6 @@ function addDateToItem(itemId, sNum, eNum, isoDate) {
 function removeDateFromItem(itemId, sNum, eNum, isoDate) {
   const item = state.items.find(i => i.id === itemId);
   if (!item) return;
-
   if (item.type === 'movie') {
     item.watchHistory = (item.watchHistory || []).filter(d => d !== isoDate);
     item.watched = item.watchHistory.length > 0;
@@ -1515,8 +1621,12 @@ async function changeSynopsisSource(id, source) {
   const item = state.items.find(i => i.id === id);
   if (!item) return;
   if (source === 'omdb') {
-    await fetchSynopsisFromOMDB(item);
-  } else if (item.tmdbId) {
+    await fetchSynopsisFromOMDb(item);
+  } else if (source === 'trakt') {
+    await fetchSynopsisFromTrakt(item);
+  } else if (source === 'wikipedia') {
+    await fetchSynopsisFromWikipedia(item);
+  } else if (source === 'tmdb' && item.tmdbId) {
     try {
       const endpoint = item.type === 'movie' ? 'movie' : 'tv';
       const url = 'https://api.themoviedb.org/3/' + endpoint + '/' + item.tmdbId +
@@ -1528,6 +1638,22 @@ async function changeSynopsisSource(id, source) {
       saveState(); render();
     } catch (e) { alert('No se pudo recuperar la sinopsis de TMDB.'); }
   }
+}
+
+// ================================================================
+// ENLACES EXTERNOS
+// ================================================================
+function buildExternalLinks(item) {
+  const title = item.title || '';
+  const year = item.year || '';
+  const faUrl = 'https://www.filmaffinity.com/es/search.php?stext=' + encodeURIComponent(title);
+  const jwUrl = 'https://www.justwatch.com/es/buscar?q=' + encodeURIComponent(title + (year ? ' ' + year : ''));
+  const pmUrl = 'https://www.playmax.mx/buscar?q=' + encodeURIComponent(title);
+  return '<div class="ext-links">' +
+    '<a href="' + faUrl + '" target="_blank" rel="noopener">🎭 FilmAffinity</a>' +
+    '<a href="' + jwUrl + '" target="_blank" rel="noopener">🎬 JustWatch</a>' +
+    '<a href="' + pmUrl + '" target="_blank" rel="noopener">▶️ Playmax</a>' +
+    '</div>';
 }
 
 // ================================================================
@@ -1552,8 +1678,10 @@ function renderItem(item) {
   const sourceSelector = '<div class="source-selector">' +
     '<span>Fuente sinopsis:</span>' +
     '<select onchange="changeSynopsisSource(\'' + item.id + '\', this.value)">' +
-    '<option value="tmdb"' + (item.synopsisSource !== 'omdb' ? ' selected' : '') + '>TMDB (Español)</option>' +
+    '<option value="tmdb"' + (item.synopsisSource === 'tmdb' ? ' selected' : '') + '>TMDB (Español)</option>' +
     '<option value="omdb"' + (item.synopsisSource === 'omdb' ? ' selected' : '') + '>OMDb + Traducción</option>' +
+    '<option value="trakt"' + (item.synopsisSource === 'trakt' ? ' selected' : '') + '>Trakt (Español)</option>' +
+    '<option value="wikipedia"' + (item.synopsisSource === 'wikipedia' ? ' selected' : '') + '>Wikipedia (ES)</option>' +
     '</select></div>';
 
   let body = '';
@@ -1596,14 +1724,17 @@ function renderItem(item) {
     }
   }
 
+  const synopsisHtml = item.synopsis
+    ? '<p class="synopsis">' + esc(item.synopsis) + '</p>'
+    : '<p class="synopsis" style="font-style:italic;">Sin sinopsis. Cambia la fuente.</p>';
+
   return '<div class="card">' +
     '<div class="card-header">' +
     '<div><h3 class="card-title">' + esc(item.title) + ' ' + (item.year ? '(' + esc(item.year) + ')' : '') + '</h3>' + badge + watchedBadge + '</div>' +
     '<button class="btn-danger" onclick="deleteItem(\'' + item.id + '\')">🗑️</button>' +
     '</div>' +
-    (item.synopsis
-      ? '<p class="synopsis">' + esc(item.synopsis) + '</p>'
-      : '<p class="synopsis" style="font-style:italic;">Sin sinopsis. Cambia la fuente.</p>') +
+    synopsisHtml +
+    buildExternalLinks(item) +
     sourceSelector +
     body +
     '</div>';
