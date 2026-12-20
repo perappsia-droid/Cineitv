@@ -183,6 +183,7 @@
 <button onclick="exportBackup()">💾 Exportar backup</button>
 <button onclick="document.getElementById('importFile').click()">📂 Importar backup</button>
 <input type="file" id="importFile" accept="application/json" style="display:none" onchange="importBackup(event)">
+<button onclick="showSyncLog()">📜 Log</button>
   <form id="searchForm">
     <input type="text" id="searchInput" placeholder="Buscar película o serie..." required>
     <button type="submit" id="searchBtn">🔍 Buscar</button>
@@ -1275,6 +1276,68 @@ if (window.location.search.includes('code=') || window.location.search.includes(
   if (p.movies.length + p.episodes.length > 0) {
     schedulePush(3000); // reintentar pendientes al abrir
   }
+}
+  // ================================================================
+// LOG DE SINCRONIZACIÓN
+// ================================================================
+function logEvent(msg) {
+  if (!state.syncLog) state.syncLog = [];
+  const now = new Date().toLocaleString('es-ES');
+  state.syncLog.unshift(now + ' — ' + msg);
+  if (state.syncLog.length > 50) state.syncLog.length = 50;
+  saveState();
+}
+
+function showSyncLog() {
+  const logs = state.syncLog || [];
+  const text = logs.length ? logs.join('\n') : 'No hay eventos registrados todavía.';
+  openModal('📜 Log de sincronización', text, text, 'Últimos 50 eventos. Se borran al limpiar datos del navegador.');
+}
+
+// Envolver pushPendingToTrakt para registrar envíos
+if (typeof pushPendingToTrakt === 'function') {
+  const _origPush = pushPendingToTrakt;
+  pushPendingToTrakt = async function(silent) {
+    const p = state.pendingPush || { movies: [], episodes: [] };
+    const totalBefore = p.movies.length + p.episodes.length;
+    const res = await _origPush(silent);
+    if (totalBefore > 0) {
+      const p2 = state.pendingPush || { movies: [], episodes: [] };
+      const totalAfter = p2.movies.length + p2.episodes.length;
+      if (res) {
+        const sent = totalBefore - totalAfter;
+        logEvent('⬆️ Enviados a Trakt: ' + sent + (totalAfter > 0 ? ' (quedan ' + totalAfter + ' pendientes)' : ''));
+      } else {
+        logEvent('⚠️ Fallo al enviar a Trakt (' + totalBefore + ' pendientes)');
+      }
+    }
+    return res;
+  };
+}
+
+// Envolver syncFromTrakt para registrar sincronizaciones
+if (typeof syncFromTrakt === 'function') {
+  const _origSync = syncFromTrakt;
+  syncFromTrakt = async function() {
+    if (!localStorage.getItem('trakt_access_token')) {
+      logEvent('✖ Sincronización cancelada: no conectado a Trakt');
+      return _origSync();
+    }
+    logEvent('🔄 Iniciando sincronización desde Trakt...');
+    await _origSync();
+    logEvent('✅ Sincronización finalizada. Títulos locales: ' + state.items.length);
+  };
+}
+
+// Envolver limpieza de cola si existe
+if (typeof cleanPendingQueue === 'function') {
+  const _origClean = cleanPendingQueue;
+  cleanPendingQueue = function() {
+    const p = state.pendingPush || { movies: [], episodes: [] };
+    const n = p.movies.length + p.episodes.length;
+    _origClean();
+    if (n > 0) logEvent('🧹 Cola de pendientes limpiada (' + n + ' descartados)');
+  };
 }
 </script>
 </body>
