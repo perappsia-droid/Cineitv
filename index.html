@@ -75,7 +75,7 @@
     background: #0b1220; border: 1px solid var(--border); color: var(--text);
     border-radius: 6px; padding: 6px 10px; font-size: .85rem; font-family: inherit;
   }
-  .local-filters input { flex: 1; min-width: 160px; }
+  .local-filters input { flex: 1; min-width: 140px; }
   .local-filters input:focus, .local-filters select:focus {
     outline: none; border-color: var(--accent);
   }
@@ -117,6 +117,16 @@
     border-radius: 999px; border: 1px solid var(--border); margin-top: 4px;
   }
   .badge.watched { background: var(--success); color: #0b1220; border-color: var(--success); }
+
+  .list-chips {
+    display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px;
+  }
+  .list-chip {
+    font-size: .72rem; padding: 2px 8px;
+    background: rgba(56,189,248,.15); color: var(--accent);
+    border: 1px solid var(--accent); border-radius: 999px;
+  }
+
   .synopsis {
     white-space: pre-wrap; color: var(--muted); font-size: .9rem;
     margin: 10px 0; line-height: 1.5;
@@ -220,18 +230,25 @@
     background: transparent; border: none; color: var(--danger);
     padding: 2px 8px; font-size: .9rem; cursor: pointer;
   }
+
+  .list-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px; margin-bottom: 6px;
+    background: #0b1220; border: 1px solid var(--border); border-radius: 6px;
+  }
+  .list-row input[type="text"] {
+    flex: 1; background: transparent; border: none; color: var(--text);
+    font-size: .95rem; font-family: inherit; padding: 0; outline: none;
+  }
+  .list-row input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; }
+  .list-row label { display: flex; align-items: center; gap: 10px; flex: 1; cursor: pointer; }
 </style>
 </head>
 <body>
 <div class="container">
   <h1>🎬 Mi Seguimiento</h1>
   <p class="subtitle">Busca en TMDB, marca episodios y sincroniza con Trakt</p>
-<div style="display:flex;gap:6px;align-items:center;margin-bottom:16px;font-size:.8rem;color:var(--muted);flex-wrap:wrap;">
-  <span>Tamaño:</span>
-  <button onclick="setUiZoom(1)" style="padding:4px 10px;">Pequeño</button>
-  <button onclick="setUiZoom(1.15)" style="padding:4px 10px;">Normal</button>
-  <button onclick="setUiZoom(1.3)" style="padding:4px 10px;">Grande</button>
-</div>
+
   <div class="trakt-bar">
     <span id="traktStatus">No conectado</span>
     <button id="traktLoginBtn" onclick="traktLogin()">🔗 Conectar</button>
@@ -242,6 +259,7 @@
     <button id="traktLogoutBtn" onclick="traktLogout()" style="display:none;">Desconectar</button>
     <button onclick="exportBackup()">💾 Backup</button>
     <button onclick="document.getElementById('importFile').click()">📂 Restaurar</button>
+    <button onclick="exportCSV()">📊 CSV</button>
     <input type="file" id="importFile" accept="application/json" style="display:none" onchange="importBackup(event)">
   </div>
 
@@ -264,6 +282,10 @@
       <option value="movie">Películas</option>
       <option value="series">Series</option>
     </select>
+    <select id="listFilter" onchange="onListFilter(this.value)">
+      <option value="all">Todas las listas</option>
+    </select>
+    <button onclick="openManageListsModal()" title="Gestionar listas" style="padding:6px 10px;font-size:.85rem;">🗂️</button>
     <select id="sortSelect" onchange="onSortChange(this.value)">
       <option value="added">Añadidas recientemente</option>
       <option value="title">Título (A-Z)</option>
@@ -335,25 +357,46 @@
   </div>
 </div>
 
+<div id="listsModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeListsModal()">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="listsModalTitle"></h3>
+      <button class="modal-close" onclick="closeListsModal()">✕</button>
+    </div>
+    <div class="modal-body" id="listsModalBody"></div>
+    <div class="modal-footer">
+      <button onclick="closeListsModal()">Cerrar</button>
+    </div>
+  </div>
+</div>
+
+<div id="manageListsModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeManageListsModal()">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>🗂️ Gestionar listas</h3>
+      <button class="modal-close" onclick="closeManageListsModal()">✕</button>
+    </div>
+    <div class="modal-body" id="manageListsModalBody"></div>
+    <div class="modal-footer">
+      <button onclick="closeManageListsModal()">Cerrar</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // ================================================================
 // ⚙️ CONFIGURACIÓN — MODIFICA SOLO ESTAS 3 LÍNEAS CON TUS CLAVES
 // ================================================================
 const TMDB_API_KEY       = '3f7ebffbc5c6ee3cb20ab2d79c161558';
-   function setUiZoom(z) {
-  document.body.style.zoom = z;
-  localStorage.setItem('uiZoom', String(z));
-   }
 const OMDB_API_KEY       = '424b9804';
 const TRAKT_CLIENT_ID    = 'WUe1iy_OvDISw1YLi7nmxJqT1d5fPmNNV3V8hu1VRtA';
 const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
- 
 
 // ================================================================
 // ESTADO
 // ================================================================
 const STORAGE_KEY = 'movieSeriesTracker_multi_v1';
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const TRAKT_API = 'https://api.trakt.tv';
 const IMG_BASE = 'https://image.tmdb.org/t/p/w92';
 const IMG_BASE_CARD = 'https://image.tmdb.org/t/p/w154';
@@ -363,6 +406,7 @@ let currentModalSynopsis = '';
 let pushTimer = null;
 let dateModalCallback = null;
 let historyModalContext = null;
+let listsModalItemId = null;
 
 function loadState() {
   try {
@@ -371,7 +415,7 @@ function loadState() {
       let s = JSON.parse(raw);
       if (!s.pendingPush) s.pendingPush = { movies: [], episodes: [] };
       if (!s.syncLog) s.syncLog = [];
-      if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added' };
+      if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added', list: 'all' };
       s = migrateState(s);
       return s;
     }
@@ -380,7 +424,8 @@ function loadState() {
     items: [], filter: 'all',
     pendingPush: { movies: [], episodes: [] },
     syncLog: [],
-    localFilters: { q: '', type: 'all', sort: 'added' },
+    localFilters: { q: '', type: 'all', sort: 'added', list: 'all' },
+    lists: [{ id: 'want', name: 'Quiero ver' }],
     schemaVersion: SCHEMA_VERSION
   };
 }
@@ -448,7 +493,8 @@ function migrateState(s) {
   }
 
   if (v < 4) {
-    if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added' };
+    if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added', list: 'all' };
+    if (typeof s.localFilters.list === 'undefined') s.localFilters.list = 'all';
     (s.items || []).forEach(item => {
       if (typeof item.poster === 'undefined') item.poster = null;
     });
@@ -461,6 +507,19 @@ function migrateState(s) {
       if (!item.addedAt) item.addedAt = old;
     });
     s.schemaVersion = 5;
+  }
+
+  if (v < 6) {
+    if (!Array.isArray(s.lists)) {
+      s.lists = [{ id: 'want', name: 'Quiero ver' }];
+    }
+    (s.items || []).forEach(item => {
+      if (!Array.isArray(item.listIds)) item.listIds = [];
+    });
+    if (s.localFilters && typeof s.localFilters.list === 'undefined') {
+      s.localFilters.list = 'all';
+    }
+    s.schemaVersion = 6;
   }
 
   return s;
@@ -900,7 +959,8 @@ async function syncFromTrakt() {
             poster: null,
             addedAt: new Date().toISOString(),
             watched: false, watchedAt: null, watchHistory: [],
-            seasons: [], seasonsCache: {}
+            seasons: [], seasonsCache: {},
+            listIds: []
           };
           itemsMap.set(key, item);
         }
@@ -919,7 +979,8 @@ async function syncFromTrakt() {
             synopsis: '', synopsisSource: 'tmdb',
             poster: null,
             addedAt: new Date().toISOString(),
-            watched: false, seasons: [], seasonsCache: {}
+            watched: false, seasons: [], seasonsCache: {},
+            listIds: []
           };
           itemsMap.set(key, item);
         }
@@ -1098,6 +1159,7 @@ function exportBackup() {
     version: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     items: state.items,
+    lists: state.lists,
     pendingPush: state.pendingPush || { movies: [], episodes: [] }
   };
   const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
@@ -1119,16 +1181,18 @@ function importBackup(event) {
       if (!confirm('¿Reemplazar tu lista local actual por el backup?')) return;
       const imported = {
         items: data.items,
+        lists: data.lists || [{ id: 'want', name: 'Quiero ver' }],
         filter: state.filter || 'all',
         pendingPush: data.pendingPush || { movies: [], episodes: [] },
         syncLog: state.syncLog || [],
-        localFilters: state.localFilters || { q: '', type: 'all', sort: 'added' },
+        localFilters: state.localFilters || { q: '', type: 'all', sort: 'added', list: 'all' },
         schemaVersion: data.version || 1
       };
       state = migrateState(imported);
       saveState();
       render();
       updateTraktUI();
+      updateListFilterOptions();
       alert('✅ Backup importado.');
     } catch (e) {
       alert('Error al importar: ' + e.message);
@@ -1136,6 +1200,92 @@ function importBackup(event) {
   };
   reader.readAsText(file);
   event.target.value = '';
+}
+
+// ================================================================
+// CSV
+// ================================================================
+function csvEscape(v) {
+  const s = String(v ?? '');
+  if (/[;"\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+
+function itemListNames(item) {
+  if (!item.listIds || !item.listIds.length) return '';
+  return item.listIds.map(id => {
+    const l = (state.lists || []).find(x => x.id === id);
+    return l ? l.name : null;
+  }).filter(Boolean).join('|');
+}
+
+function buildWatchEventsRows() {
+  const rows = [];
+  (state.items || []).forEach(item => {
+    const listNames = itemListNames(item);
+    if (item.type === 'movie') {
+      const hist = item.watchHistory && item.watchHistory.length
+        ? item.watchHistory
+        : (item.watchedAt ? [item.watchedAt] : []);
+      hist.forEach(iso => {
+        rows.push({
+          tipo: 'pelicula',
+          titulo: item.title || '',
+          ano: item.year || '',
+          temporada: '',
+          episodio: '',
+          tmdb_id: item.tmdbId || '',
+          fecha_visionado: iso,
+          fecha_local: formatDate(iso),
+          listas: listNames
+        });
+      });
+    } else if (item.type === 'series') {
+      (item.seasons || []).forEach(s => {
+        (s.episodes || []).forEach(e => {
+          const hist = e.watchHistory && e.watchHistory.length
+            ? e.watchHistory
+            : (e.watchedAt ? [e.watchedAt] : []);
+          hist.forEach(iso => {
+            rows.push({
+              tipo: 'serie',
+              titulo: item.title || '',
+              ano: item.year || '',
+              temporada: s.number,
+              episodio: e.number,
+              tmdb_id: item.tmdbId || '',
+              fecha_visionado: iso,
+              fecha_local: formatDate(iso),
+              listas: listNames
+            });
+          });
+        });
+      });
+    }
+  });
+  rows.sort((a, b) => new Date(a.fecha_visionado) - new Date(b.fecha_visionado));
+  return rows;
+}
+
+function exportCSV() {
+  const rows = buildWatchEventsRows();
+  if (!rows.length) {
+    alert('No hay visionados registrados para exportar.');
+    return;
+  }
+  const headers = ['tipo','titulo','ano','temporada','episodio','tmdb_id','fecha_visionado','fecha_local','listas'];
+  const sep = ';';
+  const lines = [headers.join(sep)];
+  rows.forEach(r => {
+    lines.push(headers.map(h => csvEscape(r[h])).join(sep));
+  });
+  const csv = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'cineitv-visionados-' + new Date().toISOString().slice(0,10) + '.csv';
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 // ================================================================
@@ -1189,7 +1339,7 @@ document.getElementById('searchForm').addEventListener('submit', async (e) => {
 });
 
 // ================================================================
-// AÑADIR DESDE TMDB (con refresco y póster)
+// AÑADIR DESDE TMDB
 // ================================================================
 async function addFromTMDB(raw) {
   const targetType = raw.type === 'movie' ? 'movie' : 'series';
@@ -1230,7 +1380,8 @@ async function addFromTMDB(raw) {
     poster: raw.poster || null,
     addedAt: new Date().toISOString(),
     watched: false, watchedAt: null, watchHistory: [],
-    seasons: [], seasonsCache: {}
+    seasons: [], seasonsCache: {},
+    listIds: []
   };
 
   if (item.type === 'series') {
@@ -1714,6 +1865,181 @@ function buildExternalLinks(item) {
 }
 
 // ================================================================
+// LISTAS
+// ================================================================
+function updateListFilterOptions() {
+  const sel = document.getElementById('listFilter');
+  if (!sel) return;
+  const current = (state.localFilters && state.localFilters.list) || 'all';
+  let html = '<option value="all">Todas las listas</option>';
+  (state.lists || []).forEach(l => {
+    html += '<option value="' + l.id + '">' + esc(l.name) + '</option>';
+  });
+  sel.innerHTML = html;
+  if (current === 'all' || (state.lists || []).some(l => l.id === current)) {
+    sel.value = current;
+  } else {
+    sel.value = 'all';
+    if (state.localFilters) state.localFilters.list = 'all';
+  }
+}
+
+function onListFilter(v) {
+  if (!state.localFilters) state.localFilters = { q: '', type: 'all', sort: 'added', list: 'all' };
+  state.localFilters.list = v;
+  saveState();
+  render();
+}
+
+function openListsModal(itemId) {
+  listsModalItemId = itemId;
+  const item = state.items.find(i => i.id === itemId);
+  if (!item) return;
+  if (!item.listIds) item.listIds = [];
+
+  document.getElementById('listsModalTitle').textContent =
+    '🏷️ Listas · ' + item.title + (item.year ? ' (' + item.year + ')' : '');
+
+  const lists = state.lists || [];
+  let html = '';
+  if (!lists.length) {
+    html += '<p style="color:var(--muted);font-size:.85rem;">Aún no tienes listas.</p>';
+  } else {
+    html += lists.map(l =>
+      '<div class="list-row">' +
+      '<label>' +
+      '<input type="checkbox" ' + (item.listIds.includes(l.id) ? 'checked' : '') +
+      ' onchange="toggleItemList(\'' + itemId + '\', \'' + l.id + '\')">' +
+      '<span>' + esc(l.name) + '</span>' +
+      '</label>' +
+      '</div>'
+    ).join('');
+  }
+
+  html += '<div style="margin-top:14px;">' +
+    '<p style="color:var(--muted);font-size:.85rem;">Crear lista nueva y añadirla a este título:</p>' +
+    '<div class="list-row">' +
+    '<input type="text" id="newListNameInput" placeholder="Nombre de la lista...">' +
+    '<button onclick="createListForItem(\'' + itemId + '\')" class="btn-primary">➕ Crear</button>' +
+    '</div>' +
+    '</div>';
+
+  document.getElementById('listsModalBody').innerHTML = html;
+  document.getElementById('listsModalBackdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function closeListsModal() {
+  document.getElementById('listsModalBackdrop').hidden = true;
+  document.body.style.overflow = '';
+  listsModalItemId = null;
+}
+
+function toggleItemList(itemId, listId) {
+  const item = state.items.find(i => i.id === itemId);
+  if (!item) return;
+  if (!item.listIds) item.listIds = [];
+  const idx = item.listIds.indexOf(listId);
+  if (idx === -1) item.listIds.push(listId);
+  else item.listIds.splice(idx, 1);
+  saveState();
+  render();
+}
+
+function createListForItem(itemId) {
+  const input = document.getElementById('newListNameInput');
+  const name = ((input && input.value) || '').trim();
+  if (!name) { alert('Escribe un nombre.'); return; }
+  if ((state.lists || []).some(l => l.name.toLowerCase() === name.toLowerCase())) {
+    alert('Ya existe una lista con ese nombre.');
+    return;
+  }
+  const newList = { id: 'list_' + uid(), name };
+  state.lists.push(newList);
+  const item = state.items.find(i => i.id === itemId);
+  if (item) {
+    if (!item.listIds) item.listIds = [];
+    if (!item.listIds.includes(newList.id)) item.listIds.push(newList.id);
+  }
+  saveState();
+  updateListFilterOptions();
+  render();
+  openListsModal(itemId);
+}
+
+function openManageListsModal() {
+  const lists = state.lists || [];
+  let html = '';
+  if (!lists.length) {
+    html += '<p style="color:var(--muted);font-size:.85rem;">No hay listas todavía.</p>';
+  } else {
+    html += lists.map(l =>
+      '<div class="list-row">' +
+      '<input type="text" value="' + esc(l.name) + '" onchange="renameList(\'' + l.id + '\', this.value)">' +
+      '<button class="btn-danger" onclick="deleteList(\'' + l.id + '\')">🗑️</button>' +
+      '</div>'
+    ).join('');
+  }
+  html += '<div style="margin-top:14px;">' +
+    '<p style="color:var(--muted);font-size:.85rem;">Crear nueva lista:</p>' +
+    '<div class="list-row">' +
+    '<input type="text" id="newManageListName" placeholder="Nombre de la lista...">' +
+    '<button onclick="addNewList()" class="btn-primary">➕ Crear</button>' +
+    '</div>' +
+    '</div>';
+  document.getElementById('manageListsModalBody').innerHTML = html;
+  document.getElementById('manageListsModalBackdrop').hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function closeManageListsModal() {
+  document.getElementById('manageListsModalBackdrop').hidden = true;
+  document.body.style.overflow = '';
+}
+
+function addNewList() {
+  const input = document.getElementById('newManageListName');
+  const name = ((input && input.value) || '').trim();
+  if (!name) { alert('Escribe un nombre.'); return; }
+  if ((state.lists || []).some(l => l.name.toLowerCase() === name.toLowerCase())) {
+    alert('Ya existe una lista con ese nombre.');
+    return;
+  }
+  state.lists.push({ id: 'list_' + uid(), name });
+  saveState();
+  updateListFilterOptions();
+  openManageListsModal();
+}
+
+function renameList(listId, newName) {
+  const list = (state.lists || []).find(l => l.id === listId);
+  if (!list) return;
+  const name = (newName || '').trim();
+  if (!name) { alert('Nombre vacío.'); openManageListsModal(); return; }
+  list.name = name;
+  saveState();
+  updateListFilterOptions();
+  render();
+}
+
+function deleteList(listId) {
+  const list = (state.lists || []).find(l => l.id === listId);
+  if (!list) return;
+  if (!confirm('¿Eliminar la lista "' + list.name + '"?\nLos títulos no se borran, solo dejan de estar en esta lista.')) return;
+  state.lists = state.lists.filter(l => l.id !== listId);
+  state.items.forEach(item => {
+    if (item.listIds) item.listIds = item.listIds.filter(id => id !== listId);
+  });
+  if (state.localFilters && state.localFilters.list === listId) {
+    state.localFilters.list = 'all';
+  }
+  saveState();
+  updateListFilterOptions();
+  openManageListsModal();
+  render();
+}
+
+// ================================================================
 // HELPERS DE COLAPSO Y PROGRESO
 // ================================================================
 function getNextEpisode(item) {
@@ -1795,6 +2121,15 @@ function renderItem(item) {
     '</div>' +
   '</div>';
 
+  let listChips = '';
+  if (item.listIds && item.listIds.length) {
+    const chips = item.listIds.map(id => {
+      const l = (state.lists || []).find(x => x.id === id);
+      return l ? '<span class="list-chip">' + esc(l.name) + '</span>' : '';
+    }).join('');
+    if (chips) listChips = '<div class="list-chips">' + chips + '</div>';
+  }
+
   if (collapsed) {
     let summary = '';
     if (item.type === 'series') {
@@ -1820,6 +2155,7 @@ function renderItem(item) {
       posterHtml +
       '<div class="card-content">' +
         header +
+        listChips +
         summary +
       '</div>' +
     '</div>';
@@ -1845,10 +2181,14 @@ function renderItem(item) {
     body = '<div class="card-actions">' +
       '<button class="' + (item.watched ? 'btn-success' : '') + '" onclick="movieAction(\'' + item.id + '\')">' +
       btnText + '</button>' +
+      '<button onclick="openListsModal(\'' + item.id + '\')">🏷️ Listas' +
+        ((item.listIds && item.listIds.length) ? ' (' + item.listIds.length + ')' : '') + '</button>' +
       '<button onclick="copySynopsis(\'' + item.id + '\', this)">📋 Copiar sinopsis</button>' +
       '</div>';
   } else {
     body = '<div class="card-actions">' +
+      '<button onclick="openListsModal(\'' + item.id + '\')">🏷️ Listas' +
+        ((item.listIds && item.listIds.length) ? ' (' + item.listIds.length + ')' : '') + '</button>' +
       '<button onclick="copySynopsis(\'' + item.id + '\', this)">📋 Copiar sinopsis</button>' +
       '</div>';
     for (const season of item.seasons) {
@@ -1881,125 +2221,6 @@ function renderItem(item) {
     posterHtml +
     '<div class="card-content">' +
       header +
+      listChips +
       synopsisHtml +
-      buildExternalLinks(item) +
-      sourceSelector +
-      body +
-    '</div>' +
-  '</div>';
-}
-
-function getLastWatchedDate(item) {
-  if (item.type === 'movie') {
-    return item.watchedAt || (item.watchHistory && item.watchHistory[0]) || null;
-  }
-  let max = null;
-  (item.seasons || []).forEach(s => {
-    (s.episodes || []).forEach(e => {
-      const dates = (e.watchHistory && e.watchHistory.length)
-        ? e.watchHistory
-        : (e.watchedAt ? [e.watchedAt] : []);
-      dates.forEach(d => {
-        if (!max || new Date(d) > new Date(max)) max = d;
-      });
-    });
-  });
-  return max;
-}
-
-function getFilteredItems() {
-  let items = state.items.slice();
-  if (state.filter === 'watched') items = items.filter(isFullyWatched);
-  else if (state.filter === 'pending') items = items.filter(i => !isFullyWatched(i));
-
-  const lf = state.localFilters || { q: '', type: 'all', sort: 'added' };
-
-  if (lf.type !== 'all') items = items.filter(i => i.type === lf.type);
-
-  const q = (lf.q || '').trim().toLowerCase();
-  if (q) items = items.filter(i => (i.title || '').toLowerCase().includes(q));
-
-  if (lf.sort === 'title') {
-    items.sort((a, b) => (a.title || '').localeCompare(b.title || '', 'es'));
-  } else if (lf.sort === 'year') {
-    items.sort((a, b) => (parseInt(b.year) || 0) - (parseInt(a.year) || 0));
-  } else if (lf.sort === 'watched') {
-    items.sort((a, b) =>
-      new Date(getLastWatchedDate(b) || 0) - new Date(getLastWatchedDate(a) || 0)
-    );
-  } else if (lf.sort === 'added') {
-    items.sort((a, b) =>
-      new Date(b.addedAt || 0) - new Date(a.addedAt || 0)
-    );
-  }
-  return items;
-}
-
-function render() {
-  const items = getFilteredItems();
-  const list = document.getElementById('list');
-  list.innerHTML = items.length
-    ? items.map(renderItem).join('')
-    : '<p style="color:var(--muted);text-align:center;">No hay elementos con esos filtros.</p>';
-
-  const total = state.items.length;
-  const watched = state.items.filter(isFullyWatched).length;
-  document.getElementById('stats').innerHTML =
-    '<span><strong>' + total + '</strong> en total</span>' +
-    '<span><strong>' + watched + '</strong> vistas</span>' +
-    '<span><strong>' + (total - watched) + '</strong> pendientes</span>';
-}
-
-function onLocalSearch(v) {
-  if (!state.localFilters) state.localFilters = { q: '', type: 'all', sort: 'added' };
-  state.localFilters.q = v;
-  saveState(); render();
-}
-function onTypeFilter(v) {
-  if (!state.localFilters) state.localFilters = { q: '', type: 'all', sort: 'added' };
-  state.localFilters.type = v;
-  saveState(); render();
-}
-function onSortChange(v) {
-  if (!state.localFilters) state.localFilters = { q: '', type: 'all', sort: 'added' };
-  state.localFilters.sort = v;
-  saveState(); render();
-}
-
-document.getElementById('filters').addEventListener('click', (e) => {
-  const btn = e.target.closest('button[data-filter]');
-  if (!btn) return;
-  state.filter = btn.dataset.filter;
-  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('active', b === btn));
-  saveState(); render();
-});
-
-// ================================================================
-// INICIO
-// ================================================================
-const lfInit = state.localFilters || { q: '', type: 'all', sort: 'added' };
-const lsEl = document.getElementById('localSearch');
-if (lsEl) lsEl.value = lfInit.q || '';
-const tfEl = document.getElementById('typeFilter');
-if (tfEl) tfEl.value = lfInit.type || 'all';
-const ssEl = document.getElementById('sortSelect');
-if (ssEl) ssEl.value = lfInit.sort || 'added';
-
-document.querySelectorAll('#filters button').forEach(btn =>
-  btn.classList.toggle('active', btn.dataset.filter === state.filter));
-
-render();
-updateTraktUI();
-(function initZoom() {
-  const z = parseFloat(localStorage.getItem('uiZoom') || '1.15');
-  document.body.style.zoom = z;
-})();
-if (window.location.search.includes('code=') || window.location.search.includes('error=')) {
-  handleTraktCallback();
-} else if (localStorage.getItem('trakt_access_token')) {
-  const p = state.pendingPush || { movies: [], episodes: [] };
-  if (p.movies.length + p.episodes.length > 0) schedulePush(3000);
-}
-</script>
-</body>
-</html>
+      buildExternalLinks
