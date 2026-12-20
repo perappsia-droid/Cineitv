@@ -1046,10 +1046,11 @@ function toggleMovieWatched(id) {
   item.watched = !item.watched;
 
   if (item.watched && !was) {
+    item.watchedAt = new Date().toISOString();
     queueMovieWatched(item);
     schedulePush();
   } else if (!item.watched && was) {
-    // Desmarcar: solo local. NUNCA se envía a Trakt.
+    item.watchedAt = null;
     unqueueMovie(item.tmdbId);
   }
 
