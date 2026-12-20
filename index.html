@@ -679,13 +679,15 @@ async function syncFromTrakt() {
         const tmdb = m.ids ? m.ids.tmdb : null;
         const key = tmdb ? 'movie_' + tmdb : 'movie_' + m.title + '_' + m.year;
         if (!itemsMap.has(key)) {
-          itemsMap.set(key, {
-            id: uid(), tmdbId: tmdb || null,
-            type: 'movie', title: m.title, year: m.year,
-            synopsis: '', synopsisSource: 'tmdb',
-            watched: true, seasons: [], seasonsCache: {}
-          });
-        }
+  itemsMap.set(key, {
+    id: uid(), tmdbId: tmdb || null,
+    type: 'movie', title: m.title, year: m.year,
+    synopsis: '', synopsisSource: 'tmdb',
+    watched: true, watchedAt: entry.watched_at || null,
+    seasons: [], seasonsCache: {}
+  });
+}
+        
       } else if (entry.type === 'episode' && entry.episode && entry.show) {
         const s = entry.show, e = entry.episode;
         const tmdb = s.ids ? s.ids.tmdb : null;
