@@ -1068,9 +1068,11 @@ function toggleEpisode(id, sNum, eNum) {
   ep.watched = !ep.watched;
 
   if (ep.watched && !was) {
+    ep.watchedAt = new Date().toISOString();
     queueEpisodeWatched(item, sNum, eNum);
     schedulePush();
   } else if (!ep.watched && was) {
+    ep.watchedAt = null;
     unqueueEpisode(item.tmdbId, sNum, eNum);
   }
 
