@@ -1115,7 +1115,29 @@ async function addFromTMDB(raw) {
   if (existing) {
     if (targetType === 'series') {
       const ok = await refreshSeriesFromTMDB(existing);
-      alert(ok ? 'Serie actualizada desde TMDB con todas sus temporadas.' : 'Ya está en tu lista.');
+      if (ok) {
+        // Mover la serie al principio de la lista
+        state.items = state.items.filter(i => i.id !== existing.id);
+        state.items.unshift(existing);
+
+        // Poner filtro en Todas
+        state.filter = 'all';
+        document.querySelectorAll('#filters button').forEach(b =>
+          b.classList.toggle('active', b.dataset.filter === 'all'));
+
+        // Limpiar buscador
+        document.getElementById('searchResults').innerHTML = '';
+        document.getElementById('searchInput').value = '';
+
+        saveState();
+        render();
+        updateTraktUI();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+
+        alert('Serie actualizada y movida arriba de tu lista. Ya puedes ver sus temporadas y episodios.');
+      } else {
+        alert('Ya está en tu lista, pero no se pudo actualizar desde TMDB.');
+      }
     } else {
       alert('Ya está en tu lista.');
     }
@@ -1137,10 +1159,16 @@ async function addFromTMDB(raw) {
   }
 
   state.items.unshift(item);
+
+  state.filter = 'all';
+  document.querySelectorAll('#filters button').forEach(b =>
+    b.classList.toggle('active', b.dataset.filter === 'all'));
+
   saveState();
   render();
   document.getElementById('searchResults').innerHTML = '';
   document.getElementById('searchInput').value = '';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 async function refreshSeriesFromTMDB(item) {
