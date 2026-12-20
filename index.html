@@ -328,7 +328,7 @@ const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
 // ESTADO
 // ================================================================
 const STORAGE_KEY = 'movieSeriesTracker_multi_v1';
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const TRAKT_API = 'https://api.trakt.tv';
 const IMG_BASE = 'https://image.tmdb.org/t/p/w92';
 const IMG_BASE_CARD = 'https://image.tmdb.org/t/p/w154';
@@ -419,12 +419,19 @@ function migrateState(s) {
     }
     s.schemaVersion = 3;
   }
-  if (v < 4) {
+    if (v < 4) {
     if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added' };
     (s.items || []).forEach(item => {
       if (typeof item.poster === 'undefined') item.poster = null;
     });
     s.schemaVersion = 4;
+  }
+  if (v < 5) {
+    const old = new Date(0).toISOString();
+    (s.items || []).forEach(item => {
+      if (!item.addedAt) item.addedAt = old;
+    });
+    s.schemaVersion = 5;
   }
   return s;
 }
@@ -857,13 +864,14 @@ async function syncFromTrakt() {
         let item = itemsMap.get(key);
         if (!item) {
           item = {
-            id: uid(), tmdbId: tmdb || null,
-            type: 'movie', title: m.title, year: m.year,
-            synopsis: '', synopsisSource: 'tmdb',
-            poster: null,
-            watched: false, watchedAt: null, watchHistory: [],
-            seasons: [], seasonsCache: {}
-          };
+  id: uid(), tmdbId: tmdb || null,
+  type: 'movie', title: m.title, year: m.year,
+  synopsis: '', synopsisSource: 'tmdb',
+  poster: null,
+  addedAt: new Date().toISOString(),
+  watched: false, watchedAt: null, watchHistory: [],
+  seasons: [], seasonsCache: {}
+};
           itemsMap.set(key, item);
         }
         if (entry.watched_at && !item.watchHistory.includes(entry.watched_at)) {
@@ -876,12 +884,13 @@ async function syncFromTrakt() {
         let item = itemsMap.get(key);
         if (!item) {
           item = {
-            id: uid(), tmdbId: tmdb || null,
-            type: 'series', title: s.title, year: s.year,
-            synopsis: '', synopsisSource: 'tmdb',
-            poster: null,
-            watched: false, seasons: [], seasonsCache: {}
-          };
+  id: uid(), tmdbId: tmdb || null,
+  type: 'series', title: s.title, year: s.year,
+  synopsis: '', synopsisSource: 'tmdb',
+  poster: null,
+  addedAt: new Date().toISOString(),
+  watched: false, seasons: [], seasonsCache: {}
+};
           itemsMap.set(key, item);
         }
         let season = item.seasons.find(x => x.number === e.season);
@@ -1182,20 +1191,21 @@ async function addFromTMDB(raw) {
   }
 
   const item = {
-    id: uid(), tmdbId: raw.id,
-    type: targetType,
-    title: raw.title, year: raw.year,
-    synopsis: raw.synopsis_es || '',
-    synopsisSource: 'tmdb',
-    poster: raw.poster || null,
-    watched: false, watchedAt: null, watchHistory: [],
-    seasons: [], seasonsCache: {}
-  };
+  id: uid(), tmdbId: raw.id,
+  type: targetType,
+  title: raw.title, year: raw.year,
+  synopsis: raw.synopsis_es || '',
+  synopsisSource: 'tmdb',
+  poster: raw.poster || null,
+  addedAt: new Date().toISOString(),
+  watched: false, watchedAt: null, watchHistory: [],
+  seasons: [], seasonsCache: {}
+};
 
   if (item.type === 'series') {
     await refreshSeriesFromTMDB(item);
   }
-
+existing.addedAt = new Date().toISOString();
   state.items.unshift(item);
   state.filter = 'all';
   document.querySelectorAll('#filters button').forEach(b =>
@@ -1762,7 +1772,23 @@ function renderItem(item) {
     '</div>' +
   '</div>';
 }
-
+function getLastWatchedDate(item) {
+  if (item.type === 'movie') {
+    return item.watchedAt || (item.watchHistory && item.watchHistory[0]) || null;
+  }
+  let max = null;
+  (item.seasons || []).forEach(s => {
+    (s.episodes || []).forEach(e => {
+      const dates = (e.watchHistory && e.watchHistory.length)
+        ? e.watchHistory
+        : (e.watchedAt ? [e.watchedAt] : []);
+      dates.forEach(d => {
+        if (!max || new Date(d) > new Date(max)) max = d;
+      });
+    });
+  });
+  return max;
+}
 function getFilteredItems() {
   let items = state.items.slice();
   if (state.filter === 'watched') items = items.filter(isFullyWatched);
@@ -1780,7 +1806,13 @@ function getFilteredItems() {
   } else if (lf.sort === 'year') {
     items.sort((a, b) => (parseInt(b.year) || 0) - (parseInt(a.year) || 0));
   } else if (lf.sort === 'watched') {
-    items.sort((a, b) => new Date(b.watchedAt || 0) - new Date(a.watchedAt || 0));
+    items.sort((a, b) =>
+      new Date(getLastWatchedDate(b) || 0) - new Date(getLastWatchedDate(a) || 0)
+    );
+  } else if (lf.sort === 'added') {
+    items.sort((a, b) =>
+      new Date(b.addedAt || 0) - new Date(a.addedAt || 0)
+    );
   }
   return items;
 }
