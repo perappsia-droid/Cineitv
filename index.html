@@ -179,7 +179,10 @@
     <button id="traktPushBtn" onclick="pushPendingToTrakt(false)" style="display:none;" title="Envía a Trakt lo marcado como visto. Desmarcar en la app NO borra de Trakt.">⬆️ Enviar a Trakt</button>
     <button id="traktLogoutBtn" onclick="traktLogout()" style="display:none;">Desconectar</button>
   </div>
-
+<button id="traktCleanBtn" onclick="cleanPendingQueue()">🧹 Limpiar cola</button>
+<button onclick="exportBackup()">💾 Exportar backup</button>
+<button onclick="document.getElementById('importFile').click()">📂 Importar backup</button>
+<input type="file" id="importFile" accept="application/json" style="display:none" onchange="importBackup(event)">
   <form id="searchForm">
     <input type="text" id="searchInput" placeholder="Buscar película o serie..." required>
     <button type="submit" id="searchBtn">🔍 Buscar</button>
@@ -1209,7 +1212,54 @@ document.getElementById('filters').addEventListener('click', (e) => {
   document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('active', b === btn));
   saveState(); render();
 });
+function exportBackup() {
+  const backup = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    items: state.items,
+    pendingPush: state.pendingPush || { movies: [], episodes: [] }
+  };
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'cineitv-backup-' + new Date().toISOString().slice(0,10) + '.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 
+function importBackup(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (!data.items || !Array.isArray(data.items)) throw new Error('Formato inválido');
+      if (!confirm('¿Reemplazar tu lista local actual por el backup?')) return;
+      state.items = data.items;
+      state.pendingPush = data.pendingPush || { movies: [], episodes: [] };
+      saveState();
+      render();
+      updateTraktUI();
+      alert('✅ Backup importado.');
+    } catch (e) {
+      alert('Error al importar: ' + e.message);
+    }
+  };
+  reader.readAsText(file);
+  event.target.value = '';
+}
+
+function cleanPendingQueue() {
+  const p = state.pendingPush || { movies: [], episodes: [] };
+  const n = p.movies.length + p.episodes.length;
+  if (!n) { alert('La cola ya está vacía.'); return; }
+  if (!confirm('¿Descartar los ' + n + ' pendientes de envío a Trakt?')) return;
+  state.pendingPush = { movies: [], episodes: [] };
+  saveState();
+  updateTraktUI();
+  alert('🧹 Cola limpiada.');
+}
 // ================================================================
 // INICIO
 // ================================================================
