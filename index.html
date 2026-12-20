@@ -79,6 +79,12 @@
   .local-filters input:focus, .local-filters select:focus {
     outline: none; border-color: var(--accent);
   }
+  .collapse-controls {
+    display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap;
+  }
+  .collapse-controls button {
+    padding: 5px 10px; font-size: .8rem; color: var(--muted);
+  }
   .stats {
     display: flex; gap: 16px; font-size: .85rem; color: var(--muted); margin-bottom: 16px;
   }
@@ -89,6 +95,10 @@
     background: var(--card); border: 1px solid var(--border);
     border-radius: 12px; padding: 16px; margin-bottom: 12px;
   }
+  .card.collapsed { padding: 10px 12px; align-items: center; }
+  .card.collapsed .card-poster { width: 40px; height: 60px; }
+  .card.collapsed .card-title { font-size: .95rem; }
+  .card.collapsed .badge { margin-top: 2px; }
   .card-poster {
     width: 64px; height: 96px; object-fit: cover; border-radius: 6px;
     background: #0b1220; flex-shrink: 0;
@@ -257,6 +267,11 @@
     </select>
   </div>
 
+  <div class="collapse-controls">
+    <button onclick="collapseAll(true)" title="Plegar todas las fichas">▼ Colapsar todo</button>
+    <button onclick="collapseAll(false)" title="Desplegar todas las fichas">▶ Expandir todo</button>
+  </div>
+
   <div class="stats" id="stats"></div>
   <div id="list"></div>
 </div>
@@ -362,6 +377,7 @@ function loadState() {
 
 function migrateState(s) {
   const v = s.schemaVersion || 1;
+
   if (v < 2) {
     const now = new Date().toISOString();
     (s.items || []).forEach(item => {
@@ -376,6 +392,7 @@ function migrateState(s) {
     });
     s.schemaVersion = 2;
   }
+
   if (v < 3) {
     const now = new Date().toISOString();
     (s.items || []).forEach(item => {
@@ -419,13 +436,15 @@ function migrateState(s) {
     }
     s.schemaVersion = 3;
   }
-    if (v < 4) {
+
+  if (v < 4) {
     if (!s.localFilters) s.localFilters = { q: '', type: 'all', sort: 'added' };
     (s.items || []).forEach(item => {
       if (typeof item.poster === 'undefined') item.poster = null;
     });
     s.schemaVersion = 4;
   }
+
   if (v < 5) {
     const old = new Date(0).toISOString();
     (s.items || []).forEach(item => {
@@ -433,6 +452,7 @@ function migrateState(s) {
     });
     s.schemaVersion = 5;
   }
+
   return s;
 }
 
@@ -864,14 +884,14 @@ async function syncFromTrakt() {
         let item = itemsMap.get(key);
         if (!item) {
           item = {
-  id: uid(), tmdbId: tmdb || null,
-  type: 'movie', title: m.title, year: m.year,
-  synopsis: '', synopsisSource: 'tmdb',
-  poster: null,
-  addedAt: new Date().toISOString(),
-  watched: false, watchedAt: null, watchHistory: [],
-  seasons: [], seasonsCache: {}
-};
+            id: uid(), tmdbId: tmdb || null,
+            type: 'movie', title: m.title, year: m.year,
+            synopsis: '', synopsisSource: 'tmdb',
+            poster: null,
+            addedAt: new Date().toISOString(),
+            watched: false, watchedAt: null, watchHistory: [],
+            seasons: [], seasonsCache: {}
+          };
           itemsMap.set(key, item);
         }
         if (entry.watched_at && !item.watchHistory.includes(entry.watched_at)) {
@@ -884,13 +904,13 @@ async function syncFromTrakt() {
         let item = itemsMap.get(key);
         if (!item) {
           item = {
-  id: uid(), tmdbId: tmdb || null,
-  type: 'series', title: s.title, year: s.year,
-  synopsis: '', synopsisSource: 'tmdb',
-  poster: null,
-  addedAt: new Date().toISOString(),
-  watched: false, seasons: [], seasonsCache: {}
-};
+            id: uid(), tmdbId: tmdb || null,
+            type: 'series', title: s.title, year: s.year,
+            synopsis: '', synopsisSource: 'tmdb',
+            poster: null,
+            addedAt: new Date().toISOString(),
+            watched: false, seasons: [], seasonsCache: {}
+          };
           itemsMap.set(key, item);
         }
         let season = item.seasons.find(x => x.number === e.season);
@@ -1169,6 +1189,7 @@ async function addFromTMDB(raw) {
     if (targetType === 'series') {
       const ok = await refreshSeriesFromTMDB(existing);
       if (ok) {
+        existing.addedAt = new Date().toISOString();
         state.items = state.items.filter(i => i.id !== existing.id);
         state.items.unshift(existing);
         state.filter = 'all';
@@ -1191,21 +1212,21 @@ async function addFromTMDB(raw) {
   }
 
   const item = {
-  id: uid(), tmdbId: raw.id,
-  type: targetType,
-  title: raw.title, year: raw.year,
-  synopsis: raw.synopsis_es || '',
-  synopsisSource: 'tmdb',
-  poster: raw.poster || null,
-  addedAt: new Date().toISOString(),
-  watched: false, watchedAt: null, watchHistory: [],
-  seasons: [], seasonsCache: {}
-};
+    id: uid(), tmdbId: raw.id,
+    type: targetType,
+    title: raw.title, year: raw.year,
+    synopsis: raw.synopsis_es || '',
+    synopsisSource: 'tmdb',
+    poster: raw.poster || null,
+    addedAt: new Date().toISOString(),
+    watched: false, watchedAt: null, watchHistory: [],
+    seasons: [], seasonsCache: {}
+  };
 
   if (item.type === 'series') {
     await refreshSeriesFromTMDB(item);
   }
-existing.addedAt = new Date().toISOString();
+
   state.items.unshift(item);
   state.filter = 'all';
   document.querySelectorAll('#filters button').forEach(b =>
@@ -1683,9 +1704,50 @@ function buildExternalLinks(item) {
 }
 
 // ================================================================
+// HELPERS DE COLAPSO Y PROGRESO
+// ================================================================
+function getNextEpisode(item) {
+  if (item.type !== 'series') return null;
+  for (const season of (item.seasons || [])) {
+    for (const ep of (season.episodes || [])) {
+      if (!ep.watched) return { season: season.number, episode: ep.number };
+    }
+  }
+  return null;
+}
+
+function getProgress(item) {
+  if (item.type === 'movie') return null;
+  let total = 0, watched = 0;
+  (item.seasons || []).forEach(s => {
+    (s.episodes || []).forEach(e => {
+      total++;
+      if (e.watched) watched++;
+    });
+  });
+  return { watched, total };
+}
+
+function toggleCollapse(itemId) {
+  const item = state.items.find(i => i.id === itemId);
+  if (!item) return;
+  item.collapsed = !item.collapsed;
+  saveState();
+  render();
+}
+
+function collapseAll(flag) {
+  state.items.forEach(i => { i.collapsed = flag; });
+  saveState();
+  render();
+}
+
+// ================================================================
 // RENDER
 // ================================================================
 function renderItem(item) {
+  const collapsed = !!item.collapsed;
+
   const badge = item.type === 'movie'
     ? '<span class="badge">Película</span>'
     : '<span class="badge">Serie</span>';
@@ -1699,6 +1761,58 @@ function renderItem(item) {
       '</span>';
   } else if (item.type === 'series' && isFullyWatched(item)) {
     watchedBadge = ' <span class="badge watched">Vista</span>';
+  }
+
+  let posterHtml;
+  if (item.poster) {
+    posterHtml = '<img class="card-poster" src="' + IMG_BASE_CARD + item.poster + '" alt="">';
+  } else {
+    posterHtml = '<div class="card-poster placeholder">' +
+      esc((item.title || '?').slice(0, 1).toUpperCase()) + '</div>';
+  }
+
+  const collapseBtn = '<button onclick="toggleCollapse(\'' + item.id + '\')" ' +
+    'title="' + (collapsed ? 'Expandir' : 'Colapsar') + '" ' +
+    'style="padding:4px 8px;font-size:.8rem;">' + (collapsed ? '▶' : '▼') + '</button>';
+
+  const header = '<div class="card-header">' +
+    '<div><h3 class="card-title">' + esc(item.title) + ' ' +
+      (item.year ? '(' + esc(item.year) + ')' : '') + '</h3>' +
+      badge + watchedBadge + '</div>' +
+    '<div style="display:flex;gap:4px;">' +
+      collapseBtn +
+      '<button class="btn-danger" onclick="deleteItem(\'' + item.id + '\')">🗑️</button>' +
+    '</div>' +
+  '</div>';
+
+  if (collapsed) {
+    let summary = '';
+    if (item.type === 'series') {
+      const p = getProgress(item);
+      const next = getNextEpisode(item);
+      if (p && p.total > 0) {
+        summary = '<div style="color:var(--muted);font-size:.82rem;margin-top:6px;">' +
+          p.watched + '/' + p.total + ' episodios';
+        if (next) {
+          summary += ' · Próximo: ' +
+            '<button class="ep" style="margin-left:2px;" ' +
+            'onclick="episodeAction(\'' + item.id + '\', ' +
+            next.season + ', ' + next.episode + ')" ' +
+            'title="Marcar próximo episodio como visto">T' +
+            next.season + 'E' + next.episode + '</button>';
+        } else {
+          summary += ' · ✅ Completa';
+        }
+        summary += '</div>';
+      }
+    }
+    return '<div class="card collapsed">' +
+      posterHtml +
+      '<div class="card-content">' +
+        header +
+        summary +
+      '</div>' +
+    '</div>';
   }
 
   const sourceSelector = '<div class="source-selector">' +
@@ -1715,7 +1829,8 @@ function renderItem(item) {
     const count = (item.watchHistory || []).length;
     let btnText;
     if (!item.watched) btnText = '▶ Marcar como vista';
-    else btnText = '✅ Vista' + (item.watchedAt ? ' · ' + formatDate(item.watchedAt) : '') +
+    else btnText = '✅ Vista' +
+      (item.watchedAt ? ' · ' + formatDate(item.watchedAt) : '') +
       (count > 1 ? ' (' + count + ' fechas)' : '');
     body = '<div class="card-actions">' +
       '<button class="' + (item.watched ? 'btn-success' : '') + '" onclick="movieAction(\'' + item.id + '\')">' +
@@ -1739,7 +1854,8 @@ function renderItem(item) {
             '<button class="ep ' + (ep.watched ? 'watched' : '') + '" ' +
               'onclick="episodeAction(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" ' +
               'title="' + titleHint + '">' + ep.number + '</button>' +
-            '<button class="ep-syn" onclick="showEpisodeSynopsis(\'' + item.id + '\', ' + season.number + ', ' + ep.number + ')" ' +
+            '<button class="ep-syn" onclick="showEpisodeSynopsis(\'' + item.id + '\', ' +
+              season.number + ', ' + ep.number + ')" ' +
               'title="Ver sinopsis">📖</button>' +
             '</span>';
         }).join('') + '</div>' +
@@ -1751,20 +1867,10 @@ function renderItem(item) {
     ? '<p class="synopsis">' + esc(item.synopsis) + '</p>'
     : '<p class="synopsis" style="font-style:italic;">Sin sinopsis. Cambia la fuente.</p>';
 
-  let posterHtml;
-  if (item.poster) {
-    posterHtml = '<img class="card-poster" src="' + IMG_BASE_CARD + item.poster + '" alt="">';
-  } else {
-    posterHtml = '<div class="card-poster placeholder">' + esc((item.title || '?').slice(0, 1).toUpperCase()) + '</div>';
-  }
-
   return '<div class="card">' +
     posterHtml +
     '<div class="card-content">' +
-      '<div class="card-header">' +
-        '<div><h3 class="card-title">' + esc(item.title) + ' ' + (item.year ? '(' + esc(item.year) + ')' : '') + '</h3>' + badge + watchedBadge + '</div>' +
-        '<button class="btn-danger" onclick="deleteItem(\'' + item.id + '\')">🗑️</button>' +
-      '</div>' +
+      header +
       synopsisHtml +
       buildExternalLinks(item) +
       sourceSelector +
@@ -1772,6 +1878,7 @@ function renderItem(item) {
     '</div>' +
   '</div>';
 }
+
 function getLastWatchedDate(item) {
   if (item.type === 'movie') {
     return item.watchedAt || (item.watchHistory && item.watchHistory[0]) || null;
@@ -1789,6 +1896,7 @@ function getLastWatchedDate(item) {
   });
   return max;
 }
+
 function getFilteredItems() {
   let items = state.items.slice();
   if (state.filter === 'watched') items = items.filter(isFullyWatched);
