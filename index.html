@@ -226,7 +226,12 @@
 <div class="container">
   <h1>🎬 Mi Seguimiento</h1>
   <p class="subtitle">Busca en TMDB, marca episodios y sincroniza con Trakt</p>
-
+<div style="display:flex;gap:6px;align-items:center;margin-bottom:16px;font-size:.8rem;color:var(--muted);flex-wrap:wrap;">
+  <span>Tamaño:</span>
+  <button onclick="setUiZoom(1)" style="padding:4px 10px;">Pequeño</button>
+  <button onclick="setUiZoom(1.15)" style="padding:4px 10px;">Normal</button>
+  <button onclick="setUiZoom(1.3)" style="padding:4px 10px;">Grande</button>
+</div>
   <div class="trakt-bar">
     <span id="traktStatus">No conectado</span>
     <button id="traktLoginBtn" onclick="traktLogin()">🔗 Conectar</button>
@@ -338,6 +343,10 @@ const TMDB_API_KEY       = '3f7ebffbc5c6ee3cb20ab2d79c161558';
 const OMDB_API_KEY       = '424b9804';
 const TRAKT_CLIENT_ID    = 'WUe1iy_OvDISw1YLi7nmxJqT1d5fPmNNV3V8hu1VRtA';
 const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
+  function setUiZoom(z) {
+  document.body.style.zoom = z;
+  localStorage.setItem('uiZoom', String(z));
+  }
 
 // ================================================================
 // ESTADO
@@ -1980,7 +1989,10 @@ document.querySelectorAll('#filters button').forEach(btn =>
 
 render();
 updateTraktUI();
-
+(function initZoom() {
+  const z = parseFloat(localStorage.getItem('uiZoom') || '1.15');
+  document.body.style.zoom = z;
+})();
 if (window.location.search.includes('code=') || window.location.search.includes('error=')) {
   handleTraktCallback();
 } else if (localStorage.getItem('trakt_access_token')) {
