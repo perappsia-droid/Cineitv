@@ -482,7 +482,7 @@ if(newItem.type==='movie'){if(!existing.watchHistory)existing.watchHistory=[];(n
 else{newItem.seasons.forEach(ns=>{let es=existing.seasons.find(s=>s.number===ns.number);if(!es){existing.seasons.push(ns)}else{ns.episodes.forEach(ne=>{const ee=es.episodes.find(e=>e.number===ne.number);if(!ee)es.episodes.push(ne);else{if(ne.traktId&&!ee.traktId)ee.traktId=ne.traktId;if(!ee.watchHistory)ee.watchHistory=[];(ne.watchHistory||[]).forEach(d=>{if(!ee.watchHistory.includes(d))ee.watchHistory.push(d)});ee.watchHistory.sort((a,b)=>new Date(b)-new Date(a));ee.watched=ee.watchHistory.length>0;ee.watchedAt=ee.watchHistory[0]||null}})}});existing.seasons.sort((a,b)=>a.number-b.number);existing.seasons.forEach(s=>s.episodes.sort((a,b)=>a.number-b.number))}}});
 
 let ratingChanges=0;
-try{ratingChanges=await applyRatingsFromTrakt()}catch(e){console.warn('ratings',e)}
+try{ratingChanges=await applyRatingsFromTrakt();console.log('ratingChanges',ratingChanges);logEvent('⭐ Puntuaciones importadas: '+ratingChanges)}catch(e){console.warn('ratings',e);logEvent('⚠️ Error importando puntuaciones: '+e.message)}
 
 saveState();
 render();
@@ -868,21 +868,42 @@ return okHist&&okRat}
 
 async function applyRatingsFromTrakt(){
 let changes=0;
-let movies=[],shows=[],episodes=[];
+try{changes+=await applyRatingsTypeFromTrakt('movies',function(r){
+if(!r.movie||!r.movie.ids||!r.movie.ids.tmdb)return false;
+const item=state.items.find(i=>i.tmdbId===r.movie.ids.tmdb&&i.type==='movie');
+if(!item)return false;
+if(item.rating!==r.rating){item.rating=r.rating;return true}
+return false})}catch(e){console.warn('movies ratings:',e)}
+try{changes+=await applyRatingsTypeFromTrakt('shows',function(r){
+if(!r.show||!r.show.ids||!r.show.ids.tmdb)return false;
+const item=state.items.find(i=>i.tmdbId===r.show.ids.tmdb&&i.type==='series');
+if(!item)return false;
+if(item.rating!==r.rating){item.rating=r.rating;return true}
+return false})}catch(e){console.warn('shows ratings:',e)}
+try{changes+=await applyRatingsTypeFromTrakt('episodes',function(r){
+if(!r.episode||!r.episode.season||!r.episode.number)return false;
+if(!r.show||!r.show.ids||!r.show.ids.tmdb)return false;
+const item=state.items.find(i=>i.tmdbId===r.show.ids.tmdb&&i.type==='series');
+if(!item||!item.seasons)return false;
+const season=item.seasons.find(s=>s.number===r.episode.season);
+if(!season||!season.episodes)return false;
+const ep=season.episodes.find(e=>e.number===r.episode.number);
+if(!ep)return false;
+if(ep.rating!==r.rating){ep.rating=r.rating;return true}
+return false})}catch(e){console.warn('episodes ratings:',e)}
+return changes}
+
+async function applyRatingsTypeFromTrakt(type,applyOne){
+let changes=0;
 let page=1,totalPages=1;
 while(page<=totalPages){
-const res=await traktFetch('/sync/ratings?page='+page+'&limit=100');
-if(!res.ok){console.warn('ratings page error',res.status);break}
+const res=await traktFetch('/sync/ratings/'+type+'?page='+page+'&limit=100');
+if(!res.ok){console.warn(type+' ratings page error',res.status);break}
 const data=await res.json();
-if(data.movies)movies=movies.concat(data.movies);
-if(data.shows)shows=shows.concat(data.shows);
-if(data.episodes)episodes=episodes.concat(data.episodes);
+if(Array.isArray(data)){data.forEach(r=>{if(applyOne(r))changes++})}
 const pc=res.headers.get('X-Pagination-Page-Count');
 if(pc)totalPages=parseInt(pc,10);else break;
 page++}
-movies.forEach(r=>{if(!r.movie||!r.movie.ids||!r.movie.ids.tmdb)return;const item=state.items.find(i=>i.tmdbId===r.movie.ids.tmdb&&i.type==='movie');if(item&&item.rating!==r.rating){item.rating=r.rating;changes++}});
-shows.forEach(r=>{if(!r.show||!r.show.ids||!r.show.ids.tmdb)return;const item=state.items.find(i=>i.tmdbId===r.show.ids.tmdb&&i.type==='series');if(item&&item.rating!==r.rating){item.rating=r.rating;changes++}});
-episodes.forEach(r=>{if(!r.episode||!r.episode.season||!r.episode.number)return;if(!r.show||!r.show.ids||!r.show.ids.tmdb)return;const item=state.items.find(i=>i.tmdbId===r.show.ids.tmdb&&i.type==='series');if(!item||!item.seasons)return;const season=item.seasons.find(s=>s.number===r.episode.season);if(!season||!season.episodes)return;const ep=season.episodes.find(e=>e.number===r.episode.number);if(ep&&ep.rating!==r.rating){ep.rating=r.rating;changes++}});
 return changes}
 
 // === MODAL PÓSTER ===
