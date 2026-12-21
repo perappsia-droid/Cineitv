@@ -1,0 +1,20 @@
+{
+  "name": "Mi Seguimiento",
+  "short_name": "Cineitv",
+  "description": "Tracking de pelis i series sincs amb Trakt",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "es",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
