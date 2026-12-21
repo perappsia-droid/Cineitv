@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>Mi Seguimiento</title>
+  <link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f172a">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cineitv">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0f172a">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -1456,6 +1463,11 @@ const p=state.pendingPush||{movies:[],episodes:[]};
 const pr=state.pendingRatings||{movies:[],shows:[],episodes:[]};
 const total=p.movies.length+p.episodes.length+pr.movies.length+pr.shows.length+(pr.episodes?pr.episodes.length:0);
 if(total>0)schedulePush(3000)}
+  if('serviceWorker' in navigator){
+window.addEventListener('load',()=>{
+navigator.serviceWorker.register('./sw.js',{scope:'./'})
+.then(reg=>console.log('SW registrado',reg.scope))
+.catch(err=>console.warn('SW falló',err))})}
 
 // === SERVICE WORKER (PWA) ===
 if('serviceWorker' in navigator){
