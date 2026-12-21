@@ -145,6 +145,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <div class="filters" id="filters">
 <button data-filter="all" class="active">Todas</button>
 <button data-filter="watched">Vistas</button>
+<button data-filter="inprogress">En curso</button>
 <button data-filter="pending">Pendientes</button>
 </div>
 <div class="local-filters">
@@ -973,6 +974,12 @@ function isFullyWatched(item){
 if(item.type==='movie')return !!item.watched;
 if(!item.seasons.length)return false;
 return item.seasons.every(s=>s.episodes.every(e=>e.watched))}
+  function isInProgress(item){
+if(item.type==='movie')return false;
+if(!item.seasons||!item.seasons.length)return false;
+let total=0,watched=0;
+item.seasons.forEach(s=>(s.episodes||[]).forEach(e=>{total++;if(e.watched)watched++}));
+return watched>0&&watched<total}
 
 function movieAction(itemId){
 const item=state.items.find(i=>i.id===itemId);
@@ -1257,6 +1264,11 @@ watchedBadge=' <span class="badge watched">Vista'+(item.watchedAt?' · '+formatD
 }else if(item.type==='series'&&isFullyWatched(item)){watchedBadge=' <span class="badge watched">Vista</span>'}
 let ratingBadge='';
 if(item.rating){ratingBadge=' <span class="badge" style="color:#fbbf24;border-color:#fbbf24;">★ '+item.rating+'/10</span>'}
+  let progressBadge='';
+if(item.type==='series'&&item.seasons&&item.seasons.length){
+const p=getProgress(item);
+if(p&&p.watched>0&&p.watched<p.total){
+progressBadge=' <span class="badge" style="color:var(--accent);border-color:var(--accent);">'+p.watched+'/'+p.total+'</span>'}}
 
 let posterHtml;
 if(item.poster){
@@ -1266,8 +1278,7 @@ posterHtml='<div class="card-poster placeholder">'+esc((item.title||'?').slice(0
 
 const collapseBtn='<button onclick="toggleCollapse(\''+item.id+'\')" title="'+(collapsed?'Expandir':'Colapsar')+'" style="padding:4px 8px;font-size:.8rem;">'+(collapsed?'▶':'▼')+'</button>';
 
-const header='<div class="card-header"><div><h3 class="card-title">'+esc(item.title)+' '+(item.year?'('+esc(item.year)+')':'')+'</h3>'+badge+watchedBadge+ratingBadge+'</div><div style="display:flex;gap:4px;">'+collapseBtn+'<button class="btn-danger" onclick="deleteItem(\''+item.id+'\')">🗑️</button></div></div>';
-
+const header='<div class="card-header"><div><h3 class="card-title">'+esc(item.title)+' '+(item.year?'('+esc(item.year)+')':'')+'</h3>'+badge+watchedBadge+ratingBadge+progressBadge+'</div><div style="display:flex;gap:4px;">'+collapseBtn+'<button class="btn-danger" onclick="deleteItem(\''+item.id+'\')">🗑️</button></div></div>';
 let listChips='';
 if(item.listIds&&item.listIds.length){
 const chips=item.listIds.map(id=>{const l=(state.lists||[]).find(x=>x.id===id);return l?'<span class="list-chip">'+esc(l.name)+'</span>':''}).join('');
@@ -1321,7 +1332,8 @@ return max}
 function getFilteredItems(){
 let items=state.items.slice();
 if(state.filter==='watched')items=items.filter(isFullyWatched);
-else if(state.filter==='pending')items=items.filter(i=>!isFullyWatched(i));
+else if(state.filter==='pending')items=items.filter(i=>!isFullyWatched(i)&&!isInProgress(i));
+else if(state.filter==='inprogress')items=items.filter(isInProgress);
 const lf=state.localFilters||{q:'',type:'all',sort:'added',list:'all'};
 if(lf.type!=='all')items=items.filter(i=>i.type===lf.type);
 if(lf.list&&lf.list!=='all')items=items.filter(i=>i.listIds&&i.listIds.includes(lf.list));
