@@ -117,6 +117,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <button onclick="exportBackup()">💾 Backup</button>
 <button onclick="document.getElementById('importFile').click()">📂 Restaurar</button>
 <button onclick="exportCSV()">📊 CSV</button>
+<button onclick="refreshAllTitlesFromTMDB()">🌐 Títulos ES</button>
 <button id="traktWatchlistBtn" onclick="importWatchlistFromTrakt()" style="display:none;">📥 Watchlist</button>
 <input type="file" id="importFile" accept="application/json" style="display:none" onchange="importBackup(event)">
 </div>
@@ -439,20 +440,34 @@ alert('✅ Sincronización completa.\n'+allHistory.length+' entradas.\n'+added+'
 finally{if(btn){btn.disabled=false;btn.textContent='🔄 Sincronizar'}updateTraktUI()}}
 
 // FIN PARTE 1 — di "parte 2" y pego el resto (enrichFromTMDB, backup, CSV, búsqueda, listas, watchlist, render, SW, cierre)
+
 // === ENRIQUECER CON TMDB ===
 async function enrichFromTMDB(item){
 if(!item.tmdbId)return;
 if(TMDB_API_KEY==='TU_API_KEY_TMDB')return;
 if(item.type==='movie'){
 const res=await fetch('https://api.themoviedb.org/3/movie/'+item.tmdbId+'?api_key='+TMDB_API_KEY+'&language=es-ES');
-if(res.ok){const d=await res.json();item.synopsis=d.overview||item.synopsis;if(d.poster_path)item.poster=d.poster_path}
+if(res.ok){
+const d=await res.json();
+if(d.title)item.title=d.title;
+if(d.release_date)item.year=d.release_date.slice(0,4);
+item.synopsis=d.overview||item.synopsis;
+if(d.poster_path)item.poster=d.poster_path
+}
 }else{
 const res=await fetch('https://api.themoviedb.org/3/tv/'+item.tmdbId+'?api_key='+TMDB_API_KEY+'&language=es-ES');
-if(res.ok){const d=await res.json();item.synopsis=d.overview||item.synopsis;if(d.poster_path)item.poster=d.poster_path;
+if(res.ok){
+const d=await res.json();
+if(d.name)item.title=d.name;
+if(d.first_air_date)item.year=d.first_air_date.slice(0,4);
+item.synopsis=d.overview||item.synopsis;
+if(d.poster_path)item.poster=d.poster_path;
 const epMap=new Map();
 item.seasons.forEach(s=>{(s.episodes||[]).forEach(e=>{epMap.set(s.number+'_'+e.number,{watched:e.watched,traktId:e.traktId||null,watchedAt:e.watchedAt||null,watchHistory:e.watchHistory||[]})})});
-item.seasons=(d.seasons||[]).filter(s=>s.season_number>0).map(s=>({number:s.season_number,episodes:Array.from({length:s.episode_count},(_,i)=>{const key=s.season_number+'_'+(i+1);const existing=epMap.get(key);return{number:i+1,watched:existing?existing.watched:false,traktId:existing?existing.traktId:null,watchedAt:existing?existing.watchedAt:null,watchHistory:existing?existing.watchHistory:[]}})}))}}}
-
+item.seasons=(d.seasons||[]).filter(s=>s.season_number>0).map(s=>({number:s.season_number,episodes:Array.from({length:s.episode_count},(_,i)=>{const key=s.season_number+'_'+(i+1);const existing=epMap.get(key);return{number:i+1,watched:existing?existing.watched:false,traktId:existing?existing.traktId:null,watchedAt:existing?existing.watchedAt:null,watchHistory:existing?existing.watchHistory:[]}})}))
+}
+}
+}
 // === BACKUP / RESTORE ===
 function exportBackup(){
 const backup={version:SCHEMA_VERSION,exportedAt:new Date().toISOString(),items:state.items,lists:state.lists,pendingPush:state.pendingPush||{movies:[],episodes:[]}};
@@ -574,6 +589,8 @@ try{
 const tvRes=await fetch('https://api.themoviedb.org/3/tv/'+item.tmdbId+'?api_key='+TMDB_API_KEY+'&language=es-ES');
 if(!tvRes.ok)throw new Error('TMDB '+tvRes.status);
 const tvData=await tvRes.json();
+if(tvData.name)item.title=tvData.name;
+if(tvData.first_air_date)item.year=tvData.first_air_date.slice(0,4);
 if(!item.synopsis&&tvData.overview)item.synopsis=tvData.overview;
 if(tvData.poster_path)item.poster=tvData.poster_path;
 const epMap=new Map();
@@ -798,6 +815,7 @@ ep.watched=true;
 ep.watchedAt=ep.watchHistory[0];
 queueEpisodeWatched(item,sNum,eNum,isoDate);
 schedulePush()}
+if(item.listIds&&item.listIds.length){item.listIds=item.listIds.filter(id=>id!=='want')}
 saveState();render();updateTraktUI()}
 
 function removeDateFromItem(itemId,sNum,eNum,isoDate){
@@ -992,7 +1010,7 @@ if(!existing.listIds)existing.listIds=[];
 if(!existing.listIds.includes(wantList.id)){existing.listIds.push(wantList.id);addedToList++}
 }else{
 const newItem={id:uid(),tmdbId:tmdbId||null,type:itemType,title:title,year:year,synopsis:'',synopsisSource:'tmdb',poster:null,addedAt:new Date().toISOString(),watched:false,watchedAt:null,watchHistory:[],seasons:[],seasonsCache:{},listIds:[wantList.id]};
-if(itemType==='series'&&tmdbId){try{await refreshSeriesFromTMDB(newItem)}catch(e){console.warn('refresh series:',e)}}
+if(tmdbId){try{await enrichFromTMDB(newItem)}catch(e){console.warn('enrich:',e)}}
 state.items.unshift(newItem);
 addedNew++}}
 
@@ -1122,7 +1140,21 @@ if(!btn)return;
 state.filter=btn.dataset.filter;
 document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('active',b===btn));
 saveState();render()});
-
+async function refreshAllTitlesFromTMDB(){
+if(TMDB_API_KEY==='TU_API_KEY_TMDB'){alert('Configura TMDB_API_KEY.');return}
+const items=state.items.filter(i=>i.tmdbId);
+if(!items.length){alert('No hay títulos con TMDB ID.');return}
+if(!confirm('¿Actualizar títulos desde TMDB en español para '+items.length+' títulos?'))return;
+let done=0,changed=0;
+for(const item of items){
+const oldTitle=item.title;
+try{await enrichFromTMDB(item)}catch(e){console.warn(e)}
+if(item.title!==oldTitle)changed++;
+done++
+}
+saveState();render();
+alert('✅ Títulos actualizados. '+changed+' cambiados de '+items.length+'.')
+}
 // === ZOOM ===
 function setUiZoom(z){document.body.style.zoom=z;localStorage.setItem('uiZoom',String(z))}
 
