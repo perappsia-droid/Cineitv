@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>Mi Seguimiento</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f172a">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cineitv">
 <style>
 :root{--bg:#0f172a;--card:#1e293b;--card-hover:#253345;--text:#e2e8f0;--muted:#94a3b8;--accent:#38bdf8;--success:#22c55e;--danger:#ef4444;--border:#334155}
 *{box-sizing:border-box}
@@ -110,6 +117,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <button onclick="exportBackup()">💾 Backup</button>
 <button onclick="document.getElementById('importFile').click()">📂 Restaurar</button>
 <button onclick="exportCSV()">📊 CSV</button>
+<button id="traktWatchlistBtn" onclick="importWatchlistFromTrakt()" style="display:none;">📥 Watchlist</button>
 <input type="file" id="importFile" accept="application/json" style="display:none" onchange="importBackup(event)">
 </div>
 <form id="searchForm">
@@ -307,11 +315,12 @@ const syncBtn=document.getElementById('traktSyncBtn');
 const pushBtn=document.getElementById('traktPushBtn');
 const cleanBtn=document.getElementById('traktCleanBtn');
 const logoutBtn=document.getElementById('traktLogoutBtn');
+const watchlistBtn=document.getElementById('traktWatchlistBtn');
 const status=document.getElementById('traktStatus');
 if(!loginBtn)return;
 const pending=state.pendingPush||{movies:[],episodes:[]};
 const pendingCount=pending.movies.length+pending.episodes.length;
-if(connected){loginBtn.style.display='none';syncBtn.style.display='inline-block';logoutBtn.style.display='inline-block';if(pendingCount>0){pushBtn.style.display='inline-block';pushBtn.textContent='⬆️ Enviar a Trakt ('+pendingCount+')';cleanBtn.style.display='inline-block';status.textContent='✅ Conectado · '+pendingCount+' pendiente(s)';status.style.color='var(--accent)'}else{pushBtn.style.display='none';cleanBtn.style.display='none';status.textContent='✅ Conectado a Trakt';status.style.color='var(--success)'}}else{loginBtn.style.display='inline-block';syncBtn.style.display='none';pushBtn.style.display='none';cleanBtn.style.display='none';logoutBtn.style.display='none';status.textContent='No conectado';status.style.color='var(--muted)'}}
+if(connected){loginBtn.style.display='none';syncBtn.style.display='inline-block';logoutBtn.style.display='inline-block';if(watchlistBtn)watchlistBtn.style.display='inline-block';if(pendingCount>0){pushBtn.style.display='inline-block';pushBtn.textContent='⬆️ Enviar a Trakt ('+pendingCount+')';cleanBtn.style.display='inline-block';status.textContent='✅ Conectado · '+pendingCount+' pendiente(s)';status.style.color='var(--accent)'}else{pushBtn.style.display='none';cleanBtn.style.display='none';status.textContent='✅ Conectado a Trakt';status.style.color='var(--success)'}}else{loginBtn.style.display='inline-block';syncBtn.style.display='none';pushBtn.style.display='none';cleanBtn.style.display='none';logoutBtn.style.display='none';if(watchlistBtn)watchlistBtn.style.display='none';status.textContent='No conectado';status.style.color='var(--muted)'}}
 
 function queueMovieWatched(item,isoDate){if(!item.tmdbId)return;if(!state.pendingPush)state.pendingPush={movies:[],episodes:[]};const exists=state.pendingPush.movies.some(m=>m.tmdbId===item.tmdbId&&m.watchedAt===isoDate);if(!exists)state.pendingPush.movies.push({tmdbId:item.tmdbId,watchedAt:isoDate})}
 function queueEpisodeWatched(item,seasonNum,epNum,isoDate){if(!item.tmdbId)return;if(!state.pendingPush)state.pendingPush={movies:[],episodes:[]};const exists=state.pendingPush.episodes.some(e=>e.showTmdbId===item.tmdbId&&e.season===seasonNum&&e.episode===epNum&&e.watchedAt===isoDate);if(!exists){state.pendingPush.episodes.push({showTmdbId:item.tmdbId,season:seasonNum,episode:epNum,watchedAt:isoDate})}}
@@ -363,7 +372,6 @@ if(pushTimer)clearTimeout(pushTimer);
 const delay=typeof delayMs==='number'?delayMs:2000;
 pushTimer=setTimeout(()=>{const p=state.pendingPush||{movies:[],episodes:[]};if(p.movies.length+p.episodes.length===0)return;pushPendingToTrakt(true)},delay)}
 
-// === SYNC DESDE TRAKT (recortaré si hace falta en el siguiente mensaje) ===
 async function syncFromTrakt(){
 if(!localStorage.getItem('trakt_access_token')){alert('Primero conecta con Trakt.');return}
 const btn=document.getElementById('traktSyncBtn');
@@ -429,6 +437,8 @@ logEvent('✅ Sincronización completada ('+allHistory.length+' entradas, '+adde
 alert('✅ Sincronización completa.\n'+allHistory.length+' entradas.\n'+added+' títulos nuevos.')
 }catch(err){console.error(err);logEvent('✖ Error en sincronización: '+err.message);if(err.message==='Refresh failed')alert('Sesión de Trakt expirada. Vuelve a conectar.');else alert('Error: '+err.message)}
 finally{if(btn){btn.disabled=false;btn.textContent='🔄 Sincronizar'}updateTraktUI()}}
+
+// FIN PARTE 1 — di "parte 2" y pego el resto (enrichFromTMDB, backup, CSV, búsqueda, listas, watchlist, render, SW, cierre)
 // === ENRIQUECER CON TMDB ===
 async function enrichFromTMDB(item){
 if(!item.tmdbId)return;
@@ -944,6 +954,57 @@ state.items.forEach(item=>{if(item.listIds)item.listIds=item.listIds.filter(id=>
 if(state.localFilters&&state.localFilters.list===listId){state.localFilters.list='all'}
 saveState();updateListFilterOptions();openManageListsModal();render()}
 
+// === WATCHLIST DE TRAKT ===
+async function importWatchlistFromTrakt(){
+if(!localStorage.getItem('trakt_access_token')){alert('Primero conecta con Trakt.');return}
+const btn=document.getElementById('traktWatchlistBtn');
+if(btn){btn.disabled=true;btn.textContent='⏳ Descargando watchlist...'}
+try{
+let all=[];
+let page=1,totalPages=1;
+while(page<=totalPages){
+const res=await traktFetch('/sync/watchlist?page='+page+'&limit=100');
+if(!res.ok)throw new Error('Error watchlist: '+res.status);
+const data=await res.json();
+all=all.concat(data);
+const pc=res.headers.get('X-Pagination-Page-Count');
+if(pc)totalPages=parseInt(pc,10);else break;
+page++;
+if(btn)btn.textContent='⏳ Página '+(page-1)+'/'+totalPages+'...'}
+
+if(btn)btn.textContent='⏳ Procesando '+all.length+' elementos...';
+
+let wantList=(state.lists||[]).find(l=>l.id==='want');
+if(!wantList){wantList={id:'want',name:'Quiero ver'};state.lists.push(wantList)}
+
+let addedNew=0,addedToList=0,skipped=0;
+for(const entry of all){
+let tmdbId=null,title='',year='',itemType=null;
+if(entry.type==='movie'&&entry.movie){const m=entry.movie;tmdbId=m.ids?m.ids.tmdb:null;title=m.title||'';year=m.year||'';itemType='movie'}
+else if(entry.type==='show'&&entry.show){const s=entry.show;tmdbId=s.ids?s.ids.tmdb:null;title=s.title||'';year=s.year||'';itemType='series'}
+else{skipped++;continue}
+if(!title){skipped++;continue}
+
+const existing=state.items.find(i=>(i.tmdbId&&tmdbId&&i.tmdbId===tmdbId&&i.type===itemType)||(!i.tmdbId&&!tmdbId&&i.title===title&&i.year===year&&i.type===itemType));
+
+if(existing){
+if(!existing.listIds)existing.listIds=[];
+if(!existing.listIds.includes(wantList.id)){existing.listIds.push(wantList.id);addedToList++}
+}else{
+const newItem={id:uid(),tmdbId:tmdbId||null,type:itemType,title:title,year:year,synopsis:'',synopsisSource:'tmdb',poster:null,addedAt:new Date().toISOString(),watched:false,watchedAt:null,watchHistory:[],seasons:[],seasonsCache:{},listIds:[wantList.id]};
+if(itemType==='series'&&tmdbId){try{await refreshSeriesFromTMDB(newItem)}catch(e){console.warn('refresh series:',e)}}
+state.items.unshift(newItem);
+addedNew++}}
+
+saveState();
+updateListFilterOptions();
+render();
+updateTraktUI();
+logEvent('📥 Watchlist importada: '+addedNew+' nuevos, '+addedToList+' añadidos a "'+wantList.name+'"');
+alert('✅ Watchlist importada.\n'+addedNew+' títulos nuevos.\n'+addedToList+' existentes añadidos a "'+wantList.name+'".'+(skipped?'\n'+skipped+' elementos omitidos (episodios o temporadas sueltas).':''))
+}catch(err){console.error(err);alert('Error al importar watchlist: '+err.message)}
+finally{if(btn){btn.disabled=false;btn.textContent='📥 Watchlist'}}}
+
 // === HELPERS COLAPSO ===
 function getNextEpisode(item){
 if(item.type!=='series')return null;
@@ -1062,7 +1123,7 @@ state.filter=btn.dataset.filter;
 document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('active',b===btn));
 saveState();render()});
 
-// === ZOOM (opcional, recupera el ajuste si lo tenías) ===
+// === ZOOM ===
 function setUiZoom(z){document.body.style.zoom=z;localStorage.setItem('uiZoom',String(z))}
 
 // === INICIO ===
@@ -1086,6 +1147,13 @@ handleTraktCallback()
 }else if(localStorage.getItem('trakt_access_token')){
 const p=state.pendingPush||{movies:[],episodes:[]};
 if(p.movies.length+p.episodes.length>0)schedulePush(3000)}
+
+// === SERVICE WORKER (PWA) ===
+if('serviceWorker' in navigator){
+window.addEventListener('load',()=>{
+navigator.serviceWorker.register('./sw.js',{scope:'./'})
+.then(reg=>console.log('SW registrado',reg.scope))
+.catch(err=>console.warn('SW falló',err))})}
 </script>
 </body>
 </html>
