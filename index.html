@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Mi Seguimiento</title>
+<title>CineiTV</title>
   <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0f172a">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -84,6 +84,14 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .btn-danger{color:var(--danger);border-color:var(--danger)}
 .season{margin-top:12px;border-top:1px dashed var(--border);padding-top:10px}
 .season-header{margin-bottom:8px;font-size:.85rem;color:var(--muted)}
+.season-group{margin-top:12px;border:1px solid var(--border);border-radius:8px;background:rgba(11,18,32,.25)}
+.season-group>summary,.season>summary{cursor:pointer;min-height:40px;padding:10px 12px;color:var(--text);font-size:.88rem;font-weight:600;overflow-wrap:anywhere}
+.season-group>summary::marker,.season>summary::marker{color:var(--accent)}
+.season-group>summary:focus-visible,.season>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.season-group-body{padding:0 10px 10px}
+.season-group .season{margin:0;padding:0;border-top:1px dashed var(--border)}
+.season-group .season .episodes{padding:0 4px 10px}
+.season-progress{font-size:.76rem;font-weight:400;color:var(--muted);margin-left:8px}
 .episodes{display:flex;flex-wrap:wrap;gap:6px}
 .ep-pair{display:inline-flex;gap:2px;align-items:center}
 .ep{min-width:30px;padding:4px 6px;font-size:.8rem;background:#0b1220;border:1px solid var(--border);color:var(--muted);border-radius:6px}
@@ -127,7 +135,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 </head>
 <body>
 <div class="container">
-<h1>🎬 Mi Seguimiento</h1>
+<h1>🎬 CineiTV</h1>
 <p class="subtitle">Busca en TMDB, marca episodios y sincroniza con Trakt</p>
 <div class="zoom-bar">
 <span>Tamaño:</span>
@@ -1450,6 +1458,23 @@ saveState();render()}
 function collapseAll(flag){state.items.forEach(i=>{i.collapsed=flag});saveState();render()}
 
 // === RENDER ===
+// Display state is intentionally in memory only: no library or Trakt changes.
+const seasonDisclosureState=new Map();
+function groupSeasonsForDisplay(seasons){
+ const ordered=[...(seasons||[])].sort((a,b)=>Number(b.number)-Number(a.number));
+ const groups=[];for(let i=0;i<ordered.length;i+=5)groups.push(ordered.slice(i,i+5));
+ return groups;
+}
+function seasonDisclosureAttrs(itemId,kind,range,initialOpen){
+ const key=JSON.stringify([itemId,kind,range]);
+ const opened=seasonDisclosureState.has(key)?seasonDisclosureState.get(key):initialOpen;
+ return ' data-season-view="'+esc(key)+'"'+(opened?' open':'');
+}
+function seasonProgress(seasons){
+ let watched=0,total=0;
+ for(const season of seasons)for(const ep of season.episodes||[]){total++;if(ep.watched)watched++}
+ return watched+'/'+total;
+}
 function renderItem(item){
 const collapsed=!!item.collapsed;
 const badge=item.type==='movie'?'<span class="badge">Película</span>':'<span class="badge">Serie</span>';
@@ -1506,13 +1531,19 @@ body='<div class="card-actions"><button class="'+(item.watched?'btn-success':'')
 }else{
 const rateSerieText=item.rating?'★ Serie '+item.rating+'/10':'☆ Puntuar serie';
 body='<div class="card-actions"><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateSerieText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button><button onclick="copySynopsis(\''+item.id+'\', this)">📋 Copiar sinopsis</button><button onclick="openMovieGallery(\''+item.id+'\')">🖼️ Fotos</button></div>';
-for(const season of item.seasons){
-body+='<div class="season"><div class="season-header"><span>Temporada '+season.number+'</span></div><div class="episodes">'+season.episodes.map(ep=>{
+const groups=groupSeasonsForDisplay(item.seasons);
+for(const [groupIndex,group] of groups.entries()){
+const newest=group[0].number,oldest=group[group.length-1].number;
+const heading=group.length===1?'Temporada '+newest:'Temporadas '+newest+'–'+oldest;
+body+='<details class="season-group"'+seasonDisclosureAttrs(item.id,'group',newest+'-'+oldest,groupIndex===0)+'><summary>'+heading+' <span class="season-progress">'+seasonProgress(group)+'</span></summary><div class="season-group-body">';
+for(const season of group){
+body+='<details class="season"'+seasonDisclosureAttrs(item.id,'season',season.number,false)+'><summary>Temporada '+season.number+' <span class="season-progress">'+seasonProgress([season])+'</span></summary><div class="episodes">'+(season.episodes||[]).map(ep=>{
 const epCount=(ep.watchHistory||[]).length;
 const titleHint=ep.watched?(ep.watchedAt?'Visto '+formatDate(ep.watchedAt):'Visto')+(epCount>1?' ('+epCount+' fechas)':''):'Marcar como visto';
 const rateLabel=ep.rating?('★'+ep.rating):'☆';
 const rateClass=ep.rating?'rated':'';
-return '<span class="ep-pair"><button class="ep '+(ep.watched?'watched':'')+'" onclick="episodeAction(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+titleHint+'">'+ep.number+'</button><button class="ep-syn" onclick="showEpisodeSynopsis(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver sinopsis">📖</button><button class="ep-rate '+rateClass+'" onclick="openRatingModal(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+(ep.rating?('Puntuado '+ep.rating+'/10'):'Puntuar episodio')+'">'+rateLabel+'</button><button class="ep-syn" onclick="openEpisodeGallery(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver imágenes">🖼️</button></span>'}).join('')+'</div></div>'}}
+return '<span class="ep-pair"><button class="ep '+(ep.watched?'watched':'')+'" onclick="episodeAction(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+titleHint+'">'+ep.number+'</button><button class="ep-syn" onclick="showEpisodeSynopsis(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver sinopsis">📖</button><button class="ep-rate '+rateClass+'" onclick="openRatingModal(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+(ep.rating?('Puntuado '+ep.rating+'/10'):'Puntuar episodio')+'">'+rateLabel+'</button><button class="ep-syn" onclick="openEpisodeGallery(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver imágenes">🖼️</button></span>'}).join('')+'</div></details>'}
+body+='</div></details>'}}
 
 const synopsisHtml=item.synopsis?'<p class="synopsis">'+esc(item.synopsis)+'</p>':'<p class="synopsis" style="font-style:italic;">Sin sinopsis. Cambia la fuente.</p>';
 
@@ -1545,6 +1576,7 @@ return items}
 function render(){
 const items=getFilteredItems();
 const list=document.getElementById('list');
+for(const detail of list.querySelectorAll('details[data-season-view]'))seasonDisclosureState.set(detail.dataset.seasonView,detail.open);
 list.innerHTML=items.length?items.map(renderItem).join(''):'<p style="color:var(--muted);text-align:center;">No hay elementos con esos filtros.</p>';
 const total=state.items.length;
 const watched=state.items.filter(isFullyWatched).length;

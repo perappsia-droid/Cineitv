@@ -1,6 +1,6 @@
 {
-  "name": "Mi Seguimiento",
-  "short_name": "Cineitv",
+  "name": "CineiTV",
+  "short_name": "CineiTV",
   "description": "Tracking de pelis i series sincs amb Trakt",
   "start_url": "./",
   "scope": "./",
