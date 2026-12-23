@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ca"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="strict-origin-when-cross-origin"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src https://cineitv-api.xarxesnvalls.workers.dev https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src https: data:; base-uri 'none'; form-action 'none'"><title>CineiTV · Accés amb Google</title>
+<style>*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:24px}main{max-width:520px;margin:40px auto}.panel{padding:22px;border:1px solid #334155;border-radius:12px;background:#1e293b}h1{font-size:25px;margin-top:0}a{color:#7dd3fc}#googleButton{min-height:44px;margin:18px 0}button{font:inherit;width:100%;margin-top:14px;padding:12px;background:#334155;color:#e2e8f0;border:1px solid #64748b;border-radius:8px;cursor:pointer}p{color:#cbd5e1}#status{min-height:48px}</style></head>
+<body><main><h1>CineiTV · Accés amb Google</h1><div class="panel"><p>Identifica't amb el compte de Google autoritzat per utilitzar TMDb i OMDb. No necessites cap codi privat.</p><div id="googleButton"></div><p id="status" role="status" aria-live="polite">Preparant l'accés…</p><p><a id="returnLink" href="./">Tornar a CineiTV</a></p><button id="logout" hidden>Tancar la sessió de consultes</button></div><p>La sessió dura 30 dies en aquest navegador. No canviem la teva biblioteca, les valoracions ni Trakt.</p></main>
+<script>
+'use strict';
+const WORKER='https://cineitv-api.xarxesnvalls.workers.dev',KEY='cineitv_google_session_v1',LEGACY='cineitv_secure_gateway_v1';
+const status=document.getElementById('status'),button=document.getElementById('googleButton'),logout=document.getElementById('logout');
+const say=t=>status.textContent=t;
+function call(path,options={}){return fetch(WORKER+path,{...options,credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'})}
+function valid(s){return s&&typeof s.token==='string'&&s.token.length<=512&&/^g1[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]{43}$/.test(s.token)&&Number.isFinite(s.expiresAt)&&s.expiresAt>Date.now()}
+async function health(s){const r=await call('/health',{headers:{Authorization:'Bearer '+s.token}});if(!r.ok)throw new Error('Sessió no vàlida. Torna a iniciar sessió.');return r.json()}
+function ready(){say('TMDb i OMDb: connexió correcta. Sessió desada en aquest navegador.');logout.hidden=false;document.getElementById('returnLink').textContent='Obrir CineiTV';button.hidden=true}
+async function signedIn(response){
+ button.hidden=true;say('Comprovant el compte i les dues fonts…');
+ try{
+  const r=await call('/auth/google',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({credential:response.credential})});
+  if(!r.ok)throw new Error('No s’ha pogut autoritzar aquest compte. Selecciona el Gmail configurat a Cloudflare.');
+  const session=await r.json();if(!valid(session))throw new Error('No s’ha pogut crear la sessió.');
+  const result=await health(session);
+  if(!result.tmdb||!result.omdb)throw new Error('TMDb: '+(result.tmdb?'OK':'error')+' · OMDb: '+(result.omdb?'OK':'error')+'. Revisa la connexió.');
+  localStorage.setItem(KEY,JSON.stringify(session));ready();
+ }catch(e){say(e.message||'No s’ha pogut iniciar sessió.');button.hidden=false}
+}
+function loadGoogle(){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=resolve;script.onerror=reject;document.head.appendChild(script)})}
+async function start(){
+ try{
+  let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY)||'null')}catch{}
+  if(valid(saved)){try{const result=await health(saved);if(result.tmdb&&result.omdb){ready();return}}catch{}localStorage.removeItem(KEY)}
+  const r=await call('/auth/config');if(!r.ok)throw new Error('L’accés amb Google encara no està configurat.');
+  const {clientId}=await r.json();if(!/^[0-9]+-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com$/.test(clientId))throw new Error('Configuració de Google incorrecta.');
+  await loadGoogle();google.accounts.id.initialize({client_id:clientId,callback:signedIn,auto_select:false,ux_mode:'popup'});google.accounts.id.renderButton(button,{theme:'outline',size:'large',text:'signin_with',locale:'ca',width:Math.min(360,Math.max(180,button.clientWidth))});say('Selecciona el teu compte de Google.');
+ }catch(e){say(e.message||'No s’ha pogut carregar Google. Torna-ho a provar.')}
+}
+logout.addEventListener('click',()=>{localStorage.removeItem(KEY);localStorage.removeItem(LEGACY);logout.hidden=true;button.hidden=false;start()});start();
+</script></body></html>
