@@ -152,6 +152,8 @@ button:disabled{opacity:.55;cursor:not-allowed}
 </div>
 <details id="apiSettings" class="trakt-bar" style="display:block">
 <summary style="cursor:pointer">🔒 Conexión segura de TMDB y OMDb <span id="apiStatus" role="status" style="color:var(--muted)"></span></summary>
+<p style="margin:8px 0"><a href="./google-connexio.html" style="color:var(--accent);font-weight:bold">Iniciar sesión con Google</a> <button type="button" id="apiGoogleLogout" hidden>Cerrar sesión de consultas</button></p>
+<details id="apiLegacySettings"><summary>Acceso de reserva (código privado)</summary>
 <form id="apiConfigForm" style="margin-top:10px;display:grid;gap:8px">
 <label for="apiWorkerUrl">Dirección del Worker</label>
 <input id="apiWorkerUrl" type="url" autocomplete="off" placeholder="https://cineitv-api.tu-subdominio.workers.dev" required>
@@ -160,6 +162,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <button id="apiSaveBtn" type="submit">Comprobar y guardar</button>
 <p id="apiConfigResult" role="status" style="margin:0;color:var(--muted)"></p>
 </form>
+</details>
 </details>
 <form id="searchForm">
 <input type="text" id="searchInput" placeholder="Buscar película o serie..." required>
@@ -282,6 +285,8 @@ button:disabled{opacity:.55;cursor:not-allowed}
 const TRAKT_CLIENT_ID   = 'WUe1iy_OvDISw1YLi7nmxJqT1d5fPmNNV3V8hu1VRtA';
 const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
 const API_CONFIG_KEY='cineitv_secure_gateway_v1';
+const GOOGLE_SESSION_KEY='cineitv_google_session_v1';
+const CINEITV_WORKER='https://cineitv-api.xarxesnvalls.workers.dev';
 function normalizeWorkerUrl(value){
  const url=new URL(value.trim());
  if(url.protocol!=='https:'||url.port||url.username||url.password||url.search||url.hash||url.pathname!=='/'||
@@ -293,20 +298,30 @@ function validateGateway(value){
  if(!/^[A-Za-z0-9._~+/-]{32,128}$/.test(token))throw new Error('El código debe tener entre 32 y 128 caracteres seguros.');
  return {url:normalizeWorkerUrl(String(value?.url||'')),token}
 }
+function getGoogleGateway(){
+ try{const data=JSON.parse(localStorage.getItem(GOOGLE_SESSION_KEY)||'null');
+  if(!data||typeof data.token!=='string'||!/^g1[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]{43}$/.test(data.token)||data.token.length>512||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())return null;
+  return {url:CINEITV_WORKER,token:data.token,google:true};
+ }catch{return null}
+}
 function getGateway(){
+ const google=getGoogleGateway();if(google)return google;
  try{return validateGateway(JSON.parse(localStorage.getItem(API_CONFIG_KEY)||'null'))}catch{return null}
 }
 function openApiSettings(){
  document.getElementById('apiSettings').open=true
 }
 async function gatewayFetch(path,params={},config=getGateway()){
- if(!config)throw new Error('Configura primero la conexión segura.');
+ if(!config)throw new Error('Inicia sesión con Google o configura la conexión segura.');
  // Never send the access code to TMDB, OMDb, Trakt or an arbitrary URL.
  if(!/^\/(?:tmdb\/[^?#]+|omdb|health)$/.test(path))throw new Error('Ruta inválida.');
  const url=new URL(config.url+path);
  for(const [key,value] of Object.entries(params))if(value!=null&&value!=='')url.searchParams.set(key,String(value));
  const response=await fetch(url.href,{method:'GET',headers:{Authorization:'Bearer '+config.token},credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
- if(response.status===401)throw new Error('Código privado incorrecto.');
+ if(response.status===401){
+  if(config.google){localStorage.removeItem(GOOGLE_SESSION_KEY);document.getElementById('apiStatus').textContent='· Pendiente';document.getElementById('apiGoogleLogout').hidden=true;openApiSettings();throw new Error('Sesión caducada. Vuelve a iniciar sesión con Google.')}
+  throw new Error('Código privado incorrecto.');
+ }
  if(response.status===429)throw new Error('Límite de consultas alcanzado.');
  if(!response.ok)throw new Error('Servicio de consulta no disponible ('+response.status+').');
  return response
@@ -314,9 +329,11 @@ async function gatewayFetch(path,params={},config=getGateway()){
 function initGateway(){
  const form=document.getElementById('apiConfigForm');
  const current=getGateway();
- if(current)document.getElementById('apiWorkerUrl').value=current.url;
+ document.getElementById('apiWorkerUrl').value=current?.url||CINEITV_WORKER;
+ const logout=document.getElementById('apiGoogleLogout');logout.hidden=!current;
+ logout.addEventListener('click',()=>{localStorage.removeItem(GOOGLE_SESSION_KEY);localStorage.removeItem(API_CONFIG_KEY);document.getElementById('apiStatus').textContent='· Pendiente';logout.hidden=true;openApiSettings()});
  // Never re-populate the password field or expose the stored token.
- document.getElementById('apiStatus').textContent=current?'· Guardada':'· Pendiente';
+ document.getElementById('apiStatus').textContent=current?(current.google?'· Google conectado':'· Guardada'):'· Pendiente';
  document.getElementById('apiSettings').open=!current;
  form.addEventListener('submit',async e=>{
   e.preventDefault();
@@ -329,7 +346,7 @@ function initGateway(){
    if(result.tmdb!==true||result.omdb!==true)throw new Error('TMDb: '+(result.tmdb?'OK':'no disponible')+' · OMDb: '+(result.omdb?'OK':'no disponible')+'. Revisa los secretos del Worker.');
    localStorage.setItem(API_CONFIG_KEY,JSON.stringify(candidate));
    document.getElementById('apiAccessToken').value='';
-   document.getElementById('apiStatus').textContent='· Conectada';
+   document.getElementById('apiStatus').textContent='· Conectada';logout.hidden=false;
    out.textContent='TMDb y OMDb: conexión correcta. Guardada en este navegador.';
   }catch(err){out.textContent=err.message||'No se pudo conectar.'}
   finally{btn.disabled=false}
@@ -639,7 +656,7 @@ e.preventDefault();
 const query=document.getElementById('searchInput').value.trim();
 if(!query)return;
 const resultsDiv=document.getElementById('searchResults');
-if(!getGateway()){openApiSettings();resultsDiv.textContent='Configura primero la conexión segura.';return}
+if(!getGateway()){openApiSettings();resultsDiv.textContent='Inicia sesión con Google o configura la conexión segura.';return}
 resultsDiv.innerHTML='<p style="color:var(--muted)">Buscando...</p>';
 try{
 const res=await gatewayFetch('/tmdb/search/multi',{language:'es-ES',query,page:1});
