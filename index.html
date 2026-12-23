@@ -151,6 +151,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <button id="traktPushBtn" onclick="pushAllPending(false)" style="display:none;">⬆️ Enviar a Trakt</button>
 <button id="traktPendingBtn" onclick="showPendingQueue()" style="display:none;">👁️ Ver pendientes</button>
 <button id="traktCleanBtn" onclick="cleanPendingQueue()" style="display:none;">🧹 Limpiar cola</button>
+<button id="traktAuditBtn" onclick="showSyncIssues()">⚠️ Incidencias</button>
 <button id="traktLogBtn" onclick="showSyncLog()">📜 Log</button>
 <button id="traktLogoutBtn" onclick="traktLogout()" style="display:none;">Desconectar</button>
 <button onclick="exportBackup()">💾 Backup</button>
@@ -501,6 +502,123 @@ function showPendingQueue(){
  const rows=describePendingQueue(state);
  openModal('👁️ Pendientes de Trakt ('+rows.length+')',rows.length?rows.join('\n\n'):'No hay cambios pendientes.',null,'Consulta de la cola local. Esta lista no envía ni descarta cambios. El envío automático sigue activo.');
 }
+// Read-only audit: compare library history and ratings against Trakt, without syncing.
+function compareTraktAudit(snapshot,history,ratings){
+ const localWatch=new Map(),remoteWatch=new Map(),localRatings=new Map(),remoteRatings=new Map();
+ const pendingWatch=new Set(),pendingRating=new Map(),issues=new Set(),pending=[],mismatched=new Set(),localEpisodeIds=new Map();
+ let confirmed=0;
+ const validId=x=>Number.isSafeInteger(Number(x))&&Number(x)>0;
+ const identity=(type,id,season,episode)=>{
+  if(!validId(id))return null;
+  if(type==='episode'){
+   if(season==null||episode==null||!Number.isSafeInteger(Number(season))||Number(season)<0||!validId(episode))return null;
+   return 'episode:'+Number(id)+':'+Number(season)+':'+Number(episode)
+  }
+  return type+':'+Number(id)
+ };
+ const dateKey=date=>{const t=Date.parse(date);return Number.isFinite(t)?Math.floor(t/1000):null};
+ const watchKey=(id,date)=>id+'@'+dateKey(date);
+ const title=(m,season,ep)=>String(m?.title||'Sin título')+(m?.year?' ('+m.year+')':'')+(season!=null&&ep!=null?' · T'+season+'E'+ep:'');
+ function putWatch(map,id,label,date,side){
+  if(!id||dateKey(date)===null){issues.add(label+' · '+side+': falta un ID TMDb válido o una fecha válida.');return}
+  map.set(watchKey(id,date),{id,label,date});
+ }
+ function putRating(map,id,label,rating,side){
+  if(rating==null)return;
+  if(!id||!Number.isInteger(Number(rating))||Number(rating)<1||Number(rating)>10){issues.add(label+' · '+side+': no se puede comparar la valoración.');return}
+  map.set(id,{label,rating:Number(rating)});
+ }
+ const p=snapshot.pendingPush||{},pr=snapshot.pendingRatings||{};
+ for(const [entries,type] of [[p.movies,'movie'],[p.episodes,'episode']]){
+  for(const entry of entries||[]){const id=identity(type,entry.tmdbId??entry.showTmdbId,entry.season,entry.episode);if(id&&dateKey(entry.watchedAt)!==null)pendingWatch.add(watchKey(id,entry.watchedAt))}
+ }
+ for(const [entries,type] of [[pr.movies,'movie'],[pr.shows,'show'],[pr.episodes,'episode']]){
+  for(const entry of entries||[]){const id=identity(type,entry.tmdbId??entry.showTmdbId,entry.season,entry.episode);if(id)pendingRating.set(id,Number(entry.rating))}
+ }
+ for(const item of snapshot.items||[]){
+  const type=item.type==='movie'?'movie':'show',id=identity(type,item.tmdbId),label=title(item);
+  putRating(localRatings,id,label,item.rating,'CineiTV');
+  if(type==='movie'){
+   const dates=item.watchHistory?.length?item.watchHistory:(item.watchedAt?[item.watchedAt]:[]);
+   if(item.watched&&!dates.length)issues.add(label+' · CineiTV: marcada como vista, sin fecha.');
+   for(const date of dates)putWatch(localWatch,id,label,date,'CineiTV');
+  }else for(const season of item.seasons||[])for(const ep of season.episodes||[]){
+   const eid=identity('episode',item.tmdbId,season.number,ep.number),elabel=title(item,season.number,ep.number);
+   if(eid&&validId(ep.traktId))localEpisodeIds.set(eid,Number(ep.traktId));
+   const dates=ep.watchHistory?.length?ep.watchHistory:(ep.watchedAt?[ep.watchedAt]:[]);
+   if(ep.watched&&!dates.length)issues.add(elabel+' · CineiTV: marcado como visto, sin fecha.');
+   for(const date of dates)putWatch(localWatch,eid,elabel,date,'CineiTV');
+   putRating(localRatings,eid,elabel,ep.rating,'CineiTV');
+  }
+ }
+ function remoteIdentity(entry){
+  if(entry.type==='movie'&&entry.movie)return {id:identity('movie',entry.movie.ids?.tmdb),label:title(entry.movie)};
+  if(entry.type==='show'&&entry.show)return {id:identity('show',entry.show.ids?.tmdb),label:title(entry.show)};
+  if(entry.type==='episode'&&entry.show&&entry.episode){
+   const e=entry.episode,id=identity('episode',entry.show.ids?.tmdb,e.season,e.number),label=title(entry.show,e.season,e.number);
+   const expected=localEpisodeIds.get(id);
+   if(expected&&validId(e.ids?.trakt)&&expected!==Number(e.ids.trakt)){
+    issues.add(label+' · Los identificadores de episodio no coinciden entre CineiTV y Trakt.');mismatched.add(id);
+   }
+   return {id,label}
+  }
+  return null;
+ }
+ for(const entry of history){const info=remoteIdentity(entry);if(info)putWatch(remoteWatch,info.id,info.label,entry.watched_at,'Trakt');else issues.add('Una entrada de historial de Trakt no tiene datos suficientes para compararla.')}
+ for(const entry of ratings){const info=remoteIdentity(entry);if(info)putRating(remoteRatings,info.id,info.label,entry.rating,'Trakt');else issues.add('Una valoración de Trakt no tiene datos suficientes para compararla.')}
+ for(const [key,row] of localWatch){
+  if(mismatched.has(row.id))continue;
+  if(remoteWatch.has(key)){confirmed++;continue}
+  if(!pendingWatch.has(key))issues.add(row.label+' · Visionado solo en CineiTV: '+formatDate(row.date));
+ }
+ for(const [key,row] of remoteWatch)if(!mismatched.has(row.id)&&!localWatch.has(key))issues.add(row.label+' · Visionado solo en Trakt: '+formatDate(row.date));
+ for(const [id,row] of localRatings){
+  if(mismatched.has(id))continue;
+  const remote=remoteRatings.get(id);
+  if(remote?.rating===row.rating){confirmed++;continue}
+  if(pendingRating.get(id)!==row.rating)issues.add(row.label+' · Valoración CineiTV: '+row.rating+'/10; Trakt: '+(remote?remote.rating+'/10':'sin valoración'));
+ }
+ for(const [id,row] of remoteRatings)if(!mismatched.has(id)&&!localRatings.has(id))issues.add(row.label+' · Valoración solo en Trakt: '+row.rating+'/10');
+ pending.push(...describePendingQueue(snapshot));
+ return {confirmed,issues:[...issues],pending};
+}
+async function readTraktAuditPages(path,update){
+ const rows=[];let page=1;const seen=new Set();
+ while(page<=1000){
+  update(page);
+  const response=await traktFetch(path+'?page='+page+'&limit=100');
+  if(!response.ok)throw new Error('Trakt respondió HTTP '+response.status+'.');
+  const data=await response.json();if(!Array.isArray(data))throw new Error('Respuesta inesperada de Trakt.');
+  if(!data.length)return rows;
+  const signature=JSON.stringify(data);if(seen.has(signature))throw new Error('Trakt repitió una página; revisión incompleta.');
+  seen.add(signature);rows.push(...data);
+  const header=response.headers.get('X-Pagination-Page-Count');
+  if(header!==null&&Number.isInteger(Number(header))&&Number(header)>=1){if(page>=Number(header))return rows}
+  else if(data.length<100)return rows;
+  page++;
+ }
+ throw new Error('Se alcanzó el límite de páginas; revisión incompleta.');
+}
+async function showSyncIssues(){
+ if(!localStorage.getItem('trakt_access_token')){alert('Primero conecta con Trakt.');return}
+ const btn=document.getElementById('traktAuditBtn');if(btn.disabled)return;
+ btn.disabled=true;
+ try{
+  const history=await readTraktAuditPages('/sync/history',page=>btn.textContent='⏳ Historial '+page);
+  let ratings=[];
+  for(const type of ['movies','shows','episodes']){
+   const records=await readTraktAuditPages('/sync/ratings/'+type,page=>btn.textContent='⏳ Valoraciones '+page);
+   ratings.push(...records.map(r=>({...r,type:r.type||({movies:'movie',shows:'show',episodes:'episode'}[type])})));
+  }
+  const result=compareTraktAudit(state,history,ratings);
+  const report=['🟢 Coincidencias verificadas: '+result.confirmed+' (fechas y valoraciones)',
+   '🟡 Pendientes de envío: '+result.pending.length+(result.pending.length?'\n'+result.pending.join('\n\n'):''),
+   '🔴 Discrepancias: '+result.issues.length+(result.issues.length?'\n'+result.issues.join('\n\n'):'')].join('\n\n');
+  openModal('Incidencias de sincronización',report,report,'Consulta de solo lectura · '+new Date().toLocaleString('es-ES')+'. No borra ni envía datos. Las diferencias pueden deberse a fechas, identificadores, numeraciones o contenido no disponible. Para revisar de nuevo, vuelve a pulsar Incidencias.');
+ }catch(e){openModal('Revisión incompleta','No se han podido comprobar todos los datos. '+(e.message||'Error de conexión.'),null,'No se ha cambiado el historial. Vuelve a intentarlo más tarde.')}
+ finally{btn.disabled=false;btn.textContent='⚠️ Incidencias'}
+}
+
 function queueMovieWatched(item,isoDate){if(!item.tmdbId)return;if(!state.pendingPush)state.pendingPush={movies:[],episodes:[]};const exists=state.pendingPush.movies.some(m=>m.tmdbId===item.tmdbId&&m.watchedAt===isoDate);if(!exists)state.pendingPush.movies.push({tmdbId:item.tmdbId,watchedAt:isoDate})}
 function queueEpisodeWatched(item,seasonNum,epNum,isoDate){if(!item.tmdbId)return;if(!state.pendingPush)state.pendingPush={movies:[],episodes:[]};const exists=state.pendingPush.episodes.some(e=>e.showTmdbId===item.tmdbId&&e.season===seasonNum&&e.episode===epNum&&e.watchedAt===isoDate);if(!exists){state.pendingPush.episodes.push({showTmdbId:item.tmdbId,season:seasonNum,episode:epNum,watchedAt:isoDate})}}
 function unqueueMovieDate(tmdbId,isoDate){if(!state.pendingPush||!tmdbId)return;state.pendingPush.movies=state.pendingPush.movies.filter(m=>!(m.tmdbId===tmdbId&&m.watchedAt===isoDate))}
