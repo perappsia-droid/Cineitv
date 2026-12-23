@@ -141,6 +141,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <button id="traktLoginBtn" onclick="traktLogin()">🔗 Conectar</button>
 <button id="traktSyncBtn" onclick="syncFromTrakt()" style="display:none;">🔄 Sincronizar</button>
 <button id="traktPushBtn" onclick="pushAllPending(false)" style="display:none;">⬆️ Enviar a Trakt</button>
+<button id="traktPendingBtn" onclick="showPendingQueue()" style="display:none;">👁️ Ver pendientes</button>
 <button id="traktCleanBtn" onclick="cleanPendingQueue()" style="display:none;">🧹 Limpiar cola</button>
 <button id="traktLogBtn" onclick="showSyncLog()">📜 Log</button>
 <button id="traktLogoutBtn" onclick="traktLogout()" style="display:none;">Desconectar</button>
@@ -454,6 +455,7 @@ const loginBtn=document.getElementById('traktLoginBtn');
 const syncBtn=document.getElementById('traktSyncBtn');
 const pushBtn=document.getElementById('traktPushBtn');
 const cleanBtn=document.getElementById('traktCleanBtn');
+const pendingBtn=document.getElementById('traktPendingBtn');
 const logoutBtn=document.getElementById('traktLogoutBtn');
 const watchlistBtn=document.getElementById('traktWatchlistBtn');
 const status=document.getElementById('traktStatus');
@@ -461,8 +463,36 @@ if(!loginBtn)return;
 const pending=state.pendingPush||{movies:[],episodes:[]};
 const pr=state.pendingRatings||{movies:[],shows:[],episodes:[]};
 const pendingCount=pending.movies.length+pending.episodes.length+pr.movies.length+pr.shows.length+(pr.episodes?pr.episodes.length:0);
+if(pendingBtn){pendingBtn.style.display=pendingCount>0?'inline-block':'none';pendingBtn.textContent='👁️ Ver pendientes ('+pendingCount+')'}
 if(connected){loginBtn.style.display='none';syncBtn.style.display='inline-block';logoutBtn.style.display='inline-block';if(watchlistBtn)watchlistBtn.style.display='inline-block';if(pendingCount>0){pushBtn.style.display='inline-block';pushBtn.textContent='⬆️ Enviar a Trakt ('+pendingCount+')';cleanBtn.style.display='inline-block';status.textContent='✅ Conectado · '+pendingCount+' pendiente(s)';status.style.color='var(--accent)'}else{pushBtn.style.display='none';cleanBtn.style.display='none';status.textContent='✅ Conectado a Trakt';status.style.color='var(--success)'}}else{loginBtn.style.display='inline-block';syncBtn.style.display='none';pushBtn.style.display='none';cleanBtn.style.display='none';logoutBtn.style.display='none';if(watchlistBtn)watchlistBtn.style.display='none';status.textContent='No conectado';status.style.color='var(--muted)'}}
 
+// Read-only local preview of the Trakt queue. Does not send or modify any data.
+function describePendingQueue(snapshot){
+ const p=snapshot.pendingPush||{},pr=snapshot.pendingRatings||{},items=snapshot.items||[],rows=[];
+ function label(entry,type){
+  const episode=type==='episode', id=episode?entry.showTmdbId:entry.tmdbId;
+  const item=items.find(i=>String(i.tmdbId)===String(id)&&i.type===(type==='movie'?'movie':'series'));
+  let name=item?.title||((type==='movie'?'Película':'Serie')+' · TMDb '+(id??'desconocido'));
+  if(item?.year)name+=' ('+item.year+')';
+  if(episode){
+   const ep=item?.seasons?.find(s=>s.number===entry.season)?.episodes?.find(e=>e.number===entry.episode);
+   name+=' · T'+entry.season+'E'+entry.episode;
+   if(ep?.title)name+=' · '+ep.title;
+  }
+  return name;
+ }
+ for(const [entries,type,kind] of [[p.movies,'movie','history'],[p.episodes,'episode','history'],[pr.movies,'movie','rating'],[pr.shows,'series','rating'],[pr.episodes,'episode','rating']]){
+  for(const entry of entries||[]){
+   const detail=kind==='history'?'Visionado: '+(formatDate(entry.watchedAt)||'Fecha no disponible'):'Valoración: '+(entry.rating??'No disponible')+'/10';
+   rows.push(label(entry,type)+'\n'+detail);
+  }
+ }
+ return rows;
+}
+function showPendingQueue(){
+ const rows=describePendingQueue(state);
+ openModal('👁️ Pendientes de Trakt ('+rows.length+')',rows.length?rows.join('\n\n'):'No hay cambios pendientes.',null,'Consulta de la cola local. Esta lista no envía ni descarta cambios. El envío automático sigue activo.');
+}
 function queueMovieWatched(item,isoDate){if(!item.tmdbId)return;if(!state.pendingPush)state.pendingPush={movies:[],episodes:[]};const exists=state.pendingPush.movies.some(m=>m.tmdbId===item.tmdbId&&m.watchedAt===isoDate);if(!exists)state.pendingPush.movies.push({tmdbId:item.tmdbId,watchedAt:isoDate})}
 function queueEpisodeWatched(item,seasonNum,epNum,isoDate){if(!item.tmdbId)return;if(!state.pendingPush)state.pendingPush={movies:[],episodes:[]};const exists=state.pendingPush.episodes.some(e=>e.showTmdbId===item.tmdbId&&e.season===seasonNum&&e.episode===epNum&&e.watchedAt===isoDate);if(!exists){state.pendingPush.episodes.push({showTmdbId:item.tmdbId,season:seasonNum,episode:epNum,watchedAt:isoDate})}}
 function unqueueMovieDate(tmdbId,isoDate){if(!state.pendingPush||!tmdbId)return;state.pendingPush.movies=state.pendingPush.movies.filter(m=>!(m.tmdbId===tmdbId&&m.watchedAt===isoDate))}
