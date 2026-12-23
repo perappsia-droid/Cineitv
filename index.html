@@ -150,6 +150,20 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <button id="traktWatchlistBtn" onclick="importWatchlistFromTrakt()" style="display:none;">📥 Watchlist</button>
 <input type="file" id="importFile" accept="application/json" style="display:none" onchange="importBackup(event)">
 </div>
+<details id="apiSettings" class="trakt-bar" style="display:block">
+<summary style="cursor:pointer">🔒 Conexión segura de TMDB y OMDb <span id="apiStatus" role="status" style="color:var(--muted)"></span></summary>
+<p style="margin:8px 0"><a href="./google-connexio.html" style="color:var(--accent);font-weight:bold">Iniciar sesión con Google</a> <button type="button" id="apiGoogleLogout" hidden>Cerrar sesión de consultas</button></p>
+<details id="apiLegacySettings"><summary>Acceso de reserva (código privado)</summary>
+<form id="apiConfigForm" style="margin-top:10px;display:grid;gap:8px">
+<label for="apiWorkerUrl">Dirección del Worker</label>
+<input id="apiWorkerUrl" type="url" autocomplete="off" placeholder="https://cineitv-api.tu-subdominio.workers.dev" required>
+<label for="apiAccessToken">Código privado de acceso (no es la clave TMDB/OMDb)</label>
+<input id="apiAccessToken" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" minlength="32" maxlength="128" required>
+<button id="apiSaveBtn" type="submit">Comprobar y guardar</button>
+<p id="apiConfigResult" role="status" style="margin:0;color:var(--muted)"></p>
+</form>
+</details>
+</details>
 <form id="searchForm">
 <input type="text" id="searchInput" placeholder="Buscar película o serie..." required>
 <button type="submit" id="searchBtn">🔍 Buscar</button>
@@ -268,10 +282,76 @@ button:disabled{opacity:.55;cursor:not-allowed}
 </div>
 
 <script>
-const TMDB_API_KEY      = '3f7ebffbc5c6ee3cb20ab2d79c161558';
-const OMDB_API_KEY      = '424b9804';
 const TRAKT_CLIENT_ID   = 'WUe1iy_OvDISw1YLi7nmxJqT1d5fPmNNV3V8hu1VRtA';
 const TRAKT_REDIRECT_URI = 'https://perappsia-droid.github.io/Cineitv/';
+const API_CONFIG_KEY='cineitv_secure_gateway_v1';
+const GOOGLE_SESSION_KEY='cineitv_google_session_v1';
+const CINEITV_WORKER='https://cineitv-api.xarxesnvalls.workers.dev';
+function normalizeWorkerUrl(value){
+ const url=new URL(value.trim());
+ if(url.protocol!=='https:'||url.port||url.username||url.password||url.search||url.hash||url.pathname!=='/'||
+    !/^[a-z0-9-]+[.][a-z0-9-]+[.]workers[.]dev$/.test(url.hostname))throw new Error('Dirección de Worker no válida.');
+ return url.origin
+}
+function validateGateway(value){
+ const token=String(value?.token||'').trim();
+ if(!/^[A-Za-z0-9._~+/-]{32,128}$/.test(token))throw new Error('El código debe tener entre 32 y 128 caracteres seguros.');
+ return {url:normalizeWorkerUrl(String(value?.url||'')),token}
+}
+function getGoogleGateway(){
+ try{const data=JSON.parse(localStorage.getItem(GOOGLE_SESSION_KEY)||'null');
+  if(!data||typeof data.token!=='string'||!/^g1[.][A-Za-z0-9_-]+[.][A-Za-z0-9_-]{43}$/.test(data.token)||data.token.length>512||!Number.isFinite(data.expiresAt)||data.expiresAt<=Date.now())return null;
+  return {url:CINEITV_WORKER,token:data.token,google:true};
+ }catch{return null}
+}
+function getGateway(){
+ const google=getGoogleGateway();if(google)return google;
+ try{return validateGateway(JSON.parse(localStorage.getItem(API_CONFIG_KEY)||'null'))}catch{return null}
+}
+function openApiSettings(){
+ document.getElementById('apiSettings').open=true
+}
+async function gatewayFetch(path,params={},config=getGateway()){
+ if(!config)throw new Error('Inicia sesión con Google o configura la conexión segura.');
+ // Never send the access code to TMDB, OMDb, Trakt or an arbitrary URL.
+ if(!/^\/(?:tmdb\/[^?#]+|omdb|health)$/.test(path))throw new Error('Ruta inválida.');
+ const url=new URL(config.url+path);
+ for(const [key,value] of Object.entries(params))if(value!=null&&value!=='')url.searchParams.set(key,String(value));
+ const response=await fetch(url.href,{method:'GET',headers:{Authorization:'Bearer '+config.token},credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
+ if(response.status===401){
+  if(config.google){localStorage.removeItem(GOOGLE_SESSION_KEY);document.getElementById('apiStatus').textContent='· Pendiente';document.getElementById('apiGoogleLogout').hidden=true;openApiSettings();throw new Error('Sesión caducada. Vuelve a iniciar sesión con Google.')}
+  throw new Error('Código privado incorrecto.');
+ }
+ if(response.status===429)throw new Error('Límite de consultas alcanzado.');
+ if(!response.ok)throw new Error('Servicio de consulta no disponible ('+response.status+').');
+ return response
+}
+function initGateway(){
+ const form=document.getElementById('apiConfigForm');
+ const current=getGateway();
+ document.getElementById('apiWorkerUrl').value=current?.url||CINEITV_WORKER;
+ const logout=document.getElementById('apiGoogleLogout');logout.hidden=!current;
+ logout.addEventListener('click',()=>{localStorage.removeItem(GOOGLE_SESSION_KEY);localStorage.removeItem(API_CONFIG_KEY);document.getElementById('apiStatus').textContent='· Pendiente';logout.hidden=true;openApiSettings()});
+ // Never re-populate the password field or expose the stored token.
+ document.getElementById('apiStatus').textContent=current?(current.google?'· Google conectado':'· Guardada'):'· Pendiente';
+ document.getElementById('apiSettings').open=!current;
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();
+  const btn=document.getElementById('apiSaveBtn'),out=document.getElementById('apiConfigResult');
+  btn.disabled=true;out.textContent='Comprobando las dos fuentes…';
+  try{
+   const candidate=validateGateway({url:document.getElementById('apiWorkerUrl').value,token:document.getElementById('apiAccessToken').value});
+   const response=await gatewayFetch('/health',{},candidate);
+   const result=await response.json();
+   if(result.tmdb!==true||result.omdb!==true)throw new Error('TMDb: '+(result.tmdb?'OK':'no disponible')+' · OMDb: '+(result.omdb?'OK':'no disponible')+'. Revisa los secretos del Worker.');
+   localStorage.setItem(API_CONFIG_KEY,JSON.stringify(candidate));
+   document.getElementById('apiAccessToken').value='';
+   document.getElementById('apiStatus').textContent='· Conectada';logout.hidden=false;
+   out.textContent='TMDb y OMDb: conexión correcta. Guardada en este navegador.';
+  }catch(err){out.textContent=err.message||'No se pudo conectar.'}
+  finally{btn.disabled=false}
+ })
+}
 const STORAGE_KEY='movieSeriesTracker_multi_v1';
 const SCHEMA_VERSION=8;
 const TRAKT_API='https://api.trakt.tv';
@@ -505,12 +585,12 @@ finally{if(btn){btn.disabled=false;btn.textContent='🔄 Sincronizar'}updateTrak
 // === ENRIQUECER CON TMDB ===
 async function enrichFromTMDB(item){
 if(!item.tmdbId)return;
-if(TMDB_API_KEY==='TU_API_KEY_TMDB')return;
+if(!getGateway())return;
 if(item.type==='movie'){
-const res=await fetch('https://api.themoviedb.org/3/movie/'+item.tmdbId+'?api_key='+TMDB_API_KEY+'&language=es-ES');
+const res=await gatewayFetch('/tmdb/movie/'+item.tmdbId,{language:'es-ES'});
 if(res.ok){const d=await res.json();if(d.title)item.title=d.title;if(d.release_date)item.year=d.release_date.slice(0,4);item.synopsis=d.overview||item.synopsis;if(d.poster_path)item.poster=d.poster_path}
 }else{
-const res=await fetch('https://api.themoviedb.org/3/tv/'+item.tmdbId+'?api_key='+TMDB_API_KEY+'&language=es-ES');
+const res=await gatewayFetch('/tmdb/tv/'+item.tmdbId,{language:'es-ES'});
 if(res.ok){const d=await res.json();if(d.name)item.title=d.name;if(d.first_air_date)item.year=d.first_air_date.slice(0,4);item.synopsis=d.overview||item.synopsis;if(d.poster_path)item.poster=d.poster_path;
 const epMap=new Map();
 item.seasons.forEach(s=>{(s.episodes||[]).forEach(e=>{epMap.set(s.number+'_'+e.number,{watched:e.watched,traktId:e.traktId||null,watchedAt:e.watchedAt||null,watchHistory:e.watchHistory||[],rating:e.rating!==undefined?e.rating:null})})});
@@ -576,11 +656,10 @@ e.preventDefault();
 const query=document.getElementById('searchInput').value.trim();
 if(!query)return;
 const resultsDiv=document.getElementById('searchResults');
-if(TMDB_API_KEY==='TU_API_KEY_TMDB'){resultsDiv.innerHTML='<p style="color:var(--danger)">Configura TMDB_API_KEY.</p>';return}
+if(!getGateway()){openApiSettings();resultsDiv.textContent='Inicia sesión con Google o configura la conexión segura.';return}
 resultsDiv.innerHTML='<p style="color:var(--muted)">Buscando...</p>';
 try{
-const url='https://api.themoviedb.org/3/search/multi?api_key='+TMDB_API_KEY+'&language=es-ES&query='+encodeURIComponent(query)+'&page=1';
-const res=await fetch(url);
+const res=await gatewayFetch('/tmdb/search/multi',{language:'es-ES',query,page:1});
 if(!res.ok)throw new Error('API error');
 const data=await res.json();
 const filtered=(data.results||[]).filter(r=>r.media_type==='movie'||r.media_type==='tv');
@@ -591,9 +670,13 @@ const title=isMovie?r.title:r.name;
 const date=isMovie?r.release_date:r.first_air_date;
 const year=date?date.slice(0,4):'';
 const poster=r.poster_path?IMG_BASE+r.poster_path:'';
-const payload=JSON.stringify({id:r.id,type:r.media_type,title,year,synopsis_es:r.overview||'',poster:r.poster_path||null}).replace(/"/g,'&quot;');
-return '<div class="result-card" onclick="addFromTMDB('+payload+')">'+(poster?'<img class="result-poster" src="'+poster+'" alt="">':'<div class="result-poster">Sin<br>poster</div>')+'<div class="result-info"><p class="result-title">'+esc(title)+(year?' ('+year+')':'')+'</p><span class="result-type '+(isMovie?'type-movie':'type-tv')+'">'+(isMovie?'Película':'Serie')+'</span><p class="result-meta">'+(r.overview?esc(r.overview.slice(0,100))+'…':'Sin sinopsis')+'</p></div></div>'}).join('')
-}catch(err){resultsDiv.innerHTML='<p style="color:var(--danger)">Error al buscar.</p>'}});
+return '<div class="result-card" tabindex="0" role="button">'+(poster?'<img class="result-poster" src="'+esc(poster)+'" alt="">':'<div class="result-poster">Sin<br>poster</div>')+'<div class="result-info"><p class="result-title">'+esc(title)+(year?' ('+year+')':'')+'</p><span class="result-type '+(isMovie?'type-movie':'type-tv')+'">'+(isMovie?'Película':'Serie')+'</span><p class="result-meta">'+(r.overview?esc(r.overview.slice(0,100))+'…':'Sin sinopsis')+'</p></div></div>'}).join('');
+resultsDiv.querySelectorAll('.result-card').forEach((el,index)=>{
+ const raw=filtered[index],movie=raw.media_type==='movie',date=movie?raw.release_date:raw.first_air_date;
+ const add=()=>addFromTMDB({id:raw.id,type:raw.media_type,title:movie?raw.title:raw.name,year:date?date.slice(0,4):'',synopsis_es:raw.overview||'',poster:raw.poster_path||null});
+ el.addEventListener('click',add);el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();add()}})
+})
+}catch(err){resultsDiv.textContent=err.message||'Error al buscar.'}});
 
 // === AÑADIR DESDE TMDB ===
 async function addFromTMDB(raw){
@@ -632,9 +715,9 @@ window.scrollTo({top:0,behavior:'smooth'})}
 
 async function refreshSeriesFromTMDB(item){
 if(!item.tmdbId)return false;
-if(TMDB_API_KEY==='TU_API_KEY_TMDB'){alert('Configura TMDB_API_KEY.');return false}
+if(!getGateway()){openApiSettings();return false}
 try{
-const tvRes=await fetch('https://api.themoviedb.org/3/tv/'+item.tmdbId+'?api_key='+TMDB_API_KEY+'&language=es-ES');
+const tvRes=await gatewayFetch('/tmdb/tv/'+item.tmdbId,{language:'es-ES'});
 if(!tvRes.ok)throw new Error('TMDB '+tvRes.status);
 const tvData=await tvRes.json();
 if(tvData.name)item.title=tvData.name;
@@ -652,14 +735,14 @@ return true
 
 // === SINOPSIS DE EPISODIO ===
 async function fetchSeasonEpisodes(tmdbId,seasonNum){
-const base='https://api.themoviedb.org/3/tv/'+tmdbId+'/season/'+seasonNum+'?api_key='+TMDB_API_KEY;
-const esRes=await fetch(base+'&language=es-ES');
+const base='/tmdb/tv/'+tmdbId+'/season/'+seasonNum;
+const esRes=await gatewayFetch(base,{language:'es-ES'});
 if(!esRes.ok)throw new Error('Error TMDB');
 const esData=await esRes.json();
 const episodes=esData.episodes||[];
 const missing=episodes.filter(e=>!e.overview);
 if(missing.length){
-try{const enRes=await fetch(base+'&language=en-US');const enData=await enRes.json();const enMap={};(enData.episodes||[]).forEach(e=>{enMap[e.episode_number]=e});episodes.forEach(e=>{const en=enMap[e.episode_number];if(!e.overview&&en&&en.overview){e.overview=en.overview;e._fromEnglish=true}})}catch(err){}}
+try{const enRes=await gatewayFetch(base,{language:'en-US'});const enData=await enRes.json();const enMap={};(enData.episodes||[]).forEach(e=>{enMap[e.episode_number]=e});episodes.forEach(e=>{const en=enMap[e.episode_number];if(!e.overview&&en&&en.overview){e.overview=en.overview;e._fromEnglish=true}})}catch(err){}}
 return episodes}
 
 async function showEpisodeSynopsis(itemId,seasonNum,epNum){
@@ -932,7 +1015,7 @@ document.body.style.overflow='hidden';
 if(item.imagesCache){renderGallery(item.imagesCache);return}
 try{
 const endpoint=item.type==='movie'?'movie':'tv';
-const res=await fetch('https://api.themoviedb.org/3/'+endpoint+'/'+item.tmdbId+'/images?api_key='+TMDB_API_KEY);
+const res=await gatewayFetch('/tmdb/'+endpoint+'/'+item.tmdbId+'/images');
 if(!res.ok)throw new Error('Error TMDB');
 const data=await res.json();
 const backdrops=(data.backdrops||[]).slice(0,12).map(x=>x.file_path);
@@ -955,7 +1038,7 @@ if(!item.episodesImagesCache)item.episodesImagesCache={};
 const ckey=sNum+'_'+eNum;
 if(item.episodesImagesCache[ckey]){renderGallery(item.episodesImagesCache[ckey]);return}
 try{
-const res=await fetch('https://api.themoviedb.org/3/tv/'+item.tmdbId+'/season/'+sNum+'/episode/'+eNum+'/images?api_key='+TMDB_API_KEY);
+const res=await gatewayFetch('/tmdb/tv/'+item.tmdbId+'/season/'+sNum+'/episode/'+eNum+'/images');
 if(!res.ok)throw new Error('Error TMDB');
 const data=await res.json();
 const stills=(data.stills||[]).slice(0,12).map(x=>x.file_path);
@@ -984,11 +1067,9 @@ function closeGalleryModal(){document.getElementById('galleryModalBackdrop').hid
 
 // === OMDb ===
 async function fetchSynopsisFromOMDb(item){
-if(OMDB_API_KEY==='TU_API_KEY_OMDB'){alert('Configura OMDB_API_KEY.');return}
-const query=encodeURIComponent(item.title);
-const omdbUrl='https://www.omdbapi.com/?apikey='+OMDB_API_KEY+'&t='+query+'&y='+item.year+'&plot=full';
+if(!getGateway()){openApiSettings();return}
 try{
-const res=await fetch(omdbUrl);
+const res=await gatewayFetch('/omdb',{t:item.title,y:item.year,plot:'full'});
 const data=await res.json();
 if(data.Response==='False'){alert('OMDb no encontró este título.');return}
 const plotEn=data.Plot;
@@ -1148,8 +1229,7 @@ else if(source==='trakt')await fetchSynopsisFromTrakt(item);
 else if(source==='wikipedia')await fetchSynopsisFromWikipedia(item);
 else if(source==='tmdb'&&item.tmdbId){
 try{const endpoint=item.type==='movie'?'movie':'tv';
-const url='https://api.themoviedb.org/3/'+endpoint+'/'+item.tmdbId+'?api_key='+TMDB_API_KEY+'&language=es-ES';
-const res=await fetch(url);
+const res=await gatewayFetch('/tmdb/'+endpoint+'/'+item.tmdbId,{language:'es-ES'});
 const data=await res.json();
 item.synopsis=data.overview||'';
 item.synopsisSource='tmdb';
@@ -1441,6 +1521,7 @@ saveState();render()});
 function setUiZoom(z){document.body.style.zoom=z;localStorage.setItem('uiZoom',String(z))}
 
 // === INICIO ===
+initGateway();
 updateListFilterOptions();
 const lfInit=state.localFilters||{q:'',type:'all',sort:'added',list:'all'};
 const lsEl=document.getElementById('localSearch');
