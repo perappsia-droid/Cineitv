@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cineitv-shell-v2';
+const CACHE_NAME = 'cineitv-shell-v3';
 const APP_SHELL = ['./', './index.html', './manifest.json', './icon.svg'];
 const base = new URL(self.registration.scope);
 const shellURLs = new Set(APP_SHELL.map(p=>new URL(p,base).href));
