@@ -501,11 +501,25 @@ function unqueueEpisodeDate(showTmdbId,season,episode,isoDate){if(!state.pending
 function cleanPendingQueue(){const p=state.pendingPush||{movies:[],episodes:[]};const pr=state.pendingRatings||{movies:[],shows:[],episodes:[]};const n=p.movies.length+p.episodes.length+pr.movies.length+pr.shows.length+(pr.episodes?pr.episodes.length:0);if(!n){alert('La cola ya está vacía.');return}if(!confirm('¿Descartar los '+n+' pendientes de envío a Trakt?'))return;state.pendingPush={movies:[],episodes:[]};state.pendingRatings={movies:[],shows:[],episodes:[]};saveState();logEvent('🧹 Cola limpiada ('+n+' descartados)');updateTraktUI()}
 
 async function resolveEpisodeTraktId(item,seasonNum,epNum){
-const season=item.seasons&&item.seasons.find(s=>s.number===seasonNum);
-const ep=season&&season.episodes&&season.episodes.find(e=>e.number===epNum);
-if(ep&&ep.traktId)return ep.traktId;
-if(!item.tmdbId)return null;
-try{const res=await traktFetch('/shows/tmdb-'+item.tmdbId+'/seasons/'+seasonNum+'/episodes/'+epNum);if(!res.ok)return null;const data=await res.json();if(data.ids&&data.ids.trakt){if(ep){ep.traktId=data.ids.trakt;saveState()}return data.ids.trakt}}catch(e){console.warn('Resolve traktId error:',e)}
+const seasonId=Number(seasonNum),episodeNum=Number(epNum),tmdbId=Number(item.tmdbId);
+const season=item.seasons?.find(s=>Number(s.number)===seasonId);
+const ep=season?.episodes?.find(e=>Number(e.number)===episodeNum);
+if(ep&&Number.isSafeInteger(Number(ep.traktId))&&Number(ep.traktId)>0)return Number(ep.traktId);
+if(!Number.isSafeInteger(tmdbId)||tmdbId<=0||!Number.isSafeInteger(seasonId)||seasonId<0||!Number.isSafeInteger(episodeNum)||episodeNum<=0)return null;
+try{
+// Resolve the external TMDb show ID using Trakt's ID lookup, then request the exact episode.
+const lookup=await traktFetch('/search/tmdb/'+tmdbId+'?type=show');
+if(!lookup.ok)return null;
+const matches=await lookup.json();
+const ids=[...new Set((Array.isArray(matches)?matches:[]).filter(m=>m.type==='show'&&Number(m.show?.ids?.tmdb)===tmdbId).map(m=>Number(m.show.ids.trakt)).filter(id=>Number.isSafeInteger(id)&&id>0))];
+if(ids.length!==1)return null;
+const res=await traktFetch('/shows/'+ids[0]+'/seasons/'+seasonId+'/episodes/'+episodeNum);
+if(!res.ok)return null;
+const data=await res.json(),id=Number(data?.ids?.trakt);
+if(Number(data?.season)!==seasonId||Number(data?.number)!==episodeNum||!Number.isSafeInteger(id)||id<=0)return null;
+if(ep){ep.traktId=id;saveState()}
+return id;
+}catch(e){console.warn('Resolve traktId error:',e)}
 return null}
 
 async function pushPendingToTrakt(silent){
