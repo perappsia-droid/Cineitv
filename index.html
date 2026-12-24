@@ -171,6 +171,18 @@ button:disabled{opacity:.55;cursor:not-allowed}
  .compact-meta .ext-links a{padding:7px 6px;min-width:28px}
  .season-group-body{padding:0 3px 5px}
 }
+/* Titles are the disclosure controls; compact episode rows retain all actions. */
+.card-title-toggle{display:block;width:100%;text-align:left;background:transparent;border:0;padding:0;color:inherit;font:inherit;font-weight:inherit;line-height:1.3;overflow-wrap:anywhere}
+.card-title-toggle:hover:not(:disabled){background:transparent;color:var(--accent)}
+.card-title-toggle:focus-visible,.ep-name:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.season-group>summary,.season>summary{list-style:none}
+.season-group>summary::-webkit-details-marker,.season>summary::-webkit-details-marker{display:none}
+.season-group>summary:hover,.season>summary:hover{color:var(--accent)}
+.season-group[open]>summary,.season[open]>summary{border-bottom:1px solid var(--border)}
+.episodes{display:flex;flex-direction:column;gap:4px}
+.ep-pair{display:grid;grid-template-columns:minmax(29px,36px) minmax(0,1fr) repeat(3,minmax(30px,35px));gap:3px;align-items:center;width:100%}
+.ep-pair .ep-name{min-width:0;padding:5px 3px;text-align:left;background:transparent;border:0;color:var(--text);font-size:.76rem;line-height:1.3;overflow-wrap:anywhere;white-space:normal}
+.ep-pair .ep-name:hover:not(:disabled){color:var(--accent);background:transparent}
 </style>
 </head>
 <body>
@@ -1681,6 +1693,50 @@ function collapseAll(flag){state.items.forEach(i=>{i.collapsed=flag});saveState(
 // === RENDER ===
 // Display state is intentionally in memory only: no library or Trakt changes.
 const seasonDisclosureState=new Map();
+// Episode names: fetch only visible expanded seasons and keep a session-only cache.
+const episodeTitleCache=new Map(),episodeTitlePending=new Set(),episodeTitleRetry=new Map();
+let episodeTitleObserver=null;
+function episodeSeasonKey(itemId,seasonNum){return JSON.stringify([itemId,Number(seasonNum)])}
+function episodeDisplayName(item,seasonNum,epNum){
+ const key=episodeSeasonKey(item.id,seasonNum);
+ const match=e=>Number(e.episode_number)===Number(epNum);
+ const name=episodeTitleCache.get(key)?.find(match)?.name||item.seasonsCache?.[seasonNum]?.find(match)?.name;
+ return typeof name==='string'&&name.trim()?name:'Episodio '+epNum;
+}
+function updateEpisodeNames(key,item,seasonNum){
+ document.querySelectorAll('details[data-episode-season]').forEach(detail=>{
+  if(detail.dataset.episodeSeason!==key)return;
+  detail.querySelectorAll('[data-episode-name]').forEach(btn=>{btn.textContent=episodeDisplayName(item,seasonNum,Number(btn.dataset.episodeName))});
+ });
+}
+async function loadVisibleEpisodeTitles(detail){
+ if(!detail?.open||!detail.isConnected||!detail.getClientRects().length)return;
+ const rect=detail.getBoundingClientRect();if(rect.bottom<=0||rect.top>=window.innerHeight)return;
+ const key=detail.dataset.episodeSeason;if(!key||episodeTitlePending.has(key)||episodeTitleCache.has(key)||Date.now()<(episodeTitleRetry.get(key)||0))return;
+ let pair;try{pair=JSON.parse(key)}catch{return}
+ const [itemId,seasonNum]=pair,item=state.items.find(i=>i.id===itemId);
+ if(!item?.tmdbId||!getGateway())return;
+ const season=item.seasons?.find(s=>Number(s.number)===Number(seasonNum));
+ if(!season?.episodes?.length)return;
+ const cached=item.seasonsCache?.[seasonNum];
+ if(Array.isArray(cached)&&season.episodes.every(ep=>cached.some(e=>Number(e.episode_number)===Number(ep.number)&&e.name)))return;
+ episodeTitlePending.add(key);
+ try{
+  const res=await gatewayFetch('/tmdb/tv/'+item.tmdbId+'/season/'+seasonNum,{language:'es-ES'});
+  if(!res.ok)throw Error('TMDb '+res.status);
+  const data=await res.json();if(!Array.isArray(data.episodes))throw Error('No hay episodios');
+  const names=data.episodes.map(e=>({episode_number:e.episode_number,name:e.name}));
+  episodeTitleCache.set(key,names);updateEpisodeNames(key,item,seasonNum);
+ }catch(e){episodeTitleRetry.set(key,Date.now()+30000)}
+ finally{episodeTitlePending.delete(key)}
+}
+function watchEpisodeTitles(list){
+ if(episodeTitleObserver)episodeTitleObserver.disconnect();
+ if(typeof IntersectionObserver==='function'){
+  episodeTitleObserver=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting)loadVisibleEpisodeTitles(entry.target)});
+  list.querySelectorAll('details[data-episode-season]').forEach(detail=>episodeTitleObserver.observe(detail));
+ }else list.querySelectorAll('details[data-episode-season][open]').forEach(loadVisibleEpisodeTitles);
+}
 function groupSeasonsForDisplay(seasons){
  const ordered=[...(seasons||[])].sort((a,b)=>Number(b.number)-Number(a.number));
  const groups=[];for(let i=0;i<ordered.length;i+=5)groups.push(ordered.slice(i,i+5));
@@ -1718,9 +1774,7 @@ posterHtml='<img class="card-poster zoomable" src="'+IMG_BASE_CARD+item.poster+'
 }else{
 posterHtml='<div class="card-poster placeholder">'+esc((item.title||'?').slice(0,1).toUpperCase())+'</div>'}
 
-const collapseBtn='<button onclick="toggleCollapse(\''+item.id+'\')" title="'+(collapsed?'Expandir':'Colapsar')+'" style="padding:4px 8px;font-size:.8rem;">'+(collapsed?'▶':'▼')+'</button>';
-
-const header='<div class="card-header"><div><h3 class="card-title">'+esc(item.title)+' '+(item.year?'('+esc(item.year)+')':'')+'</h3>'+badge+watchedBadge+ratingBadge+progressBadge+'</div><div style="display:flex;gap:4px;">'+collapseBtn+'<button class="btn-danger" onclick="deleteItem(\''+item.id+'\')">🗑️</button></div></div>';
+const header='<div class="card-header"><div><h3 class="card-title"><button type="button" class="card-title-toggle" onclick="toggleCollapse(\''+item.id+'\')" aria-expanded="'+(!collapsed)+'" title="'+(collapsed?'Expandir ficha':'Colapsar ficha')+'">'+esc(item.title)+' '+(item.year?'('+esc(item.year)+')':'')+'</button></h3>'+badge+watchedBadge+ratingBadge+progressBadge+'</div><div style="display:flex;gap:4px;"><button class="btn-danger" onclick="deleteItem(\''+item.id+'\')">🗑️</button></div></div>';
 
 let listChips='';
 if(item.listIds&&item.listIds.length){
@@ -1754,12 +1808,12 @@ const rateSerieText=item.rating?'★ Serie '+item.rating+'/10':'☆ Puntuar seri
 body='<div class="series-actions"><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateSerieText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button></div>';
 const ordered=[...(item.seasons||[])].sort((a,b)=>Number(b.number)-Number(a.number));
 function renderSeason(season,latest,initialOpen=latest,label=''){
-return '<details class="season'+(latest?' latest-season':'')+'"'+seasonDisclosureAttrs(item.id,'season',season.number,initialOpen)+'><summary>'+(label||'Temporada ')+season.number+' <span class="season-progress">'+seasonProgress([season])+'</span></summary><div class="season-tools"><button onclick="showSeasonSynopsis(\''+item.id+'\', '+season.number+')">📖 Sinopsis temporada</button></div><div class="episodes">'+(season.episodes||[]).map(ep=>{
+return '<details class="season'+(latest?' latest-season':'')+'"'+seasonDisclosureAttrs(item.id,'season',season.number,initialOpen)+' data-episode-season="'+esc(episodeSeasonKey(item.id,season.number))+'" ontoggle="if(this.open)loadVisibleEpisodeTitles(this)"><summary>'+(label||'Temporada ')+season.number+' <span class="season-progress">'+seasonProgress([season])+'</span></summary><div class="season-tools"><button onclick="showSeasonSynopsis(\''+item.id+'\', '+season.number+')">📖 Sinopsis temporada</button></div><div class="episodes">'+(season.episodes||[]).map(ep=>{
 const epCount=(ep.watchHistory||[]).length;
 const titleHint=ep.watched?(ep.watchedAt?'Visto '+formatDate(ep.watchedAt):'Visto')+(epCount>1?' ('+epCount+' fechas)':''):'Marcar como visto';
 const rateLabel=ep.rating?('★'+ep.rating):'☆';
 const rateClass=ep.rating?'rated':'';
-return '<span class="ep-pair"><button class="ep '+(ep.watched?'watched':'')+'" onclick="episodeAction(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+titleHint+'">'+ep.number+'</button><button class="ep-syn" onclick="showEpisodeSynopsis(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver sinopsis">📖</button><button class="ep-rate '+rateClass+'" onclick="openRatingModal(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+(ep.rating?('Puntuado '+ep.rating+'/10'):'Puntuar episodio')+'">'+rateLabel+'</button><button class="ep-syn" onclick="openEpisodeGallery(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver imágenes">🖼️</button></span>'}).join('')+'</div></details>'}
+return '<span class="ep-pair"><button class="ep '+(ep.watched?'watched':'')+'" onclick="episodeAction(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+titleHint+'">'+ep.number+'</button><button type="button" class="ep-name" data-episode-name="'+ep.number+'" onclick="showEpisodeSynopsis(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver sinopsis">'+esc(episodeDisplayName(item,season.number,ep.number))+'</button><button class="ep-syn" onclick="showEpisodeSynopsis(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver sinopsis">📖</button><button class="ep-rate '+rateClass+'" onclick="openRatingModal(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+(ep.rating?('Puntuado '+ep.rating+'/10'):'Puntuar episodio')+'">'+rateLabel+'</button><button class="ep-syn" onclick="openEpisodeGallery(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver imágenes">🖼️</button></span>'}).join('')+'</div></details>'}
 if(ordered.length)body+=renderSeason(ordered[0],true,true,'Última temporada · ');
 if(ordered.length>1)body+=renderSeason(ordered[1],true,false,'Penúltima temporada · ');
 const groups=groupSeasonsForDisplay(ordered.slice(2));
@@ -1805,6 +1859,7 @@ const items=getFilteredItems();
 const list=document.getElementById('list');
 for(const detail of list.querySelectorAll('details[data-season-view]'))seasonDisclosureState.set(detail.dataset.seasonView,detail.open);
 list.innerHTML=items.length?items.map(renderItem).join(''):'<p style="color:var(--muted);text-align:center;">No hay elementos con esos filtros.</p>';
+watchEpisodeTitles(list);
 const total=state.items.length;
 const watched=state.items.filter(isFullyWatched).length;
 document.getElementById('stats').innerHTML='<span><strong>'+total+'</strong> en total</span><span><strong>'+watched+'</strong> vistas</span><span><strong>'+(total-watched)+'</strong> pendientes</span>'}
