@@ -131,6 +131,46 @@ button:disabled{opacity:.55;cursor:not-allowed}
 .gallery-grid img:hover{transform:scale(1.03);box-shadow:0 4px 14px rgba(0,0,0,.4)}
 .gallery-section-title{font-size:.82rem;color:var(--muted);margin:14px 0 6px;text-transform:uppercase;letter-spacing:.5px}
 .gallery-section-title:first-child{margin-top:0}
+/* Compact mobile cards: only the title shares the poster column. */
+.card.expanded{display:block;padding:11px 12px}
+.card-top{display:flex;align-items:flex-start;gap:10px;min-width:0}
+.card-top .card-poster{width:64px;height:96px}
+.card-top .card-content{flex:1}
+.card-body{width:100%;min-width:0;margin-top:8px}
+.card-header{gap:7px}
+.card-header>div:first-child{min-width:0;overflow-wrap:anywhere}
+.compact-meta{display:flex;align-items:center;gap:5px;margin:8px 0;flex-wrap:wrap}
+.compact-meta .ext-links{flex:0 0 auto;gap:4px;margin:0}
+.compact-meta .ext-links a{padding:7px 8px;min-width:30px;text-align:center;font-weight:650;font-size:.80rem}
+.compact-meta .source-selector{flex:1 1 80px;min-width:0;margin:0}
+.compact-meta .source-selector select{width:100%;min-width:0;font-size:.8rem;padding:7px 5px}
+.series-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:7px 0}
+.series-actions button{min-width:0;padding:8px 5px;line-height:1.2;font-size:.83rem}
+.general-synopsis{margin-top:12px;border-top:1px solid var(--border);padding-top:8px}
+.general-synopsis>summary{cursor:pointer;color:var(--accent);font-weight:600;padding:7px 0}
+.season-group{margin-top:7px}
+.season-group-body{padding:0 5px 5px}
+.season-group>summary,.season>summary{min-height:36px;padding:8px 9px}
+.latest-season{border:1px solid var(--accent);border-radius:8px;margin-top:8px;padding:0;background:rgba(56,189,248,.06)}
+.latest-season>summary{color:var(--accent)}
+.latest-season .episodes{padding:5px}
+.season-tools{display:flex;gap:5px;padding:3px 4px 7px}
+.season-tools button{font-size:.77rem;padding:7px 9px;min-height:34px}
+.episodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:5px}
+.ep-pair{display:grid;grid-template-columns:minmax(30px,1fr) repeat(3,minmax(32px,1fr));gap:3px}
+.ep-pair button{min-height:35px;padding:5px 2px;font-size:.85rem}
+.ep-pair .ep-syn{font-size:1.03rem;min-width:32px}
+#epModalSpoilerToggle{min-height:40px;width:100%;margin:4px 0}
+#epModalSpoilerContent{margin-top:10px;border-top:1px solid var(--border);padding-top:10px}
+@media(max-width:500px){
+ body{padding:14px 8px 60px}
+ .card.expanded{padding:9px}
+ .card-top .card-poster{width:55px;height:83px}
+ .card-header{gap:5px}
+ .card-header button{padding:4px 6px}
+ .compact-meta .ext-links a{padding:7px 6px;min-width:28px}
+ .season-group-body{padding:0 3px 5px}
+}
 </style>
 </head>
 <body>
@@ -214,7 +254,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <div id="epModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeModal()">
 <div class="modal">
 <div class="modal-header"><h3 id="epModalTitle"></h3><button class="modal-close" onclick="closeModal()">✕</button></div>
-<div class="modal-body"><p id="epModalSynopsis"></p><p id="epModalNote" class="note" hidden></p></div>
+<div class="modal-body"><p id="epModalSynopsis"></p><p id="epModalNote" class="note" hidden></p><button id="epModalSpoilerToggle" hidden onclick="toggleEpisodeSpoilers()">⚠️ Mostrar desarrollo / spoilers</button><div id="epModalSpoilerContent" hidden></div></div>
 <div class="modal-footer"><button id="epModalCopy" onclick="copyEpisodeSynopsis(this)">📋 Copiar sinopsis</button><button onclick="closeModal()">Cerrar</button></div>
 </div>
 </div>
@@ -370,6 +410,7 @@ const IMG_BASE_CARD='https://image.tmdb.org/t/p/w154';
 const IMG_BASE_BIG='https://image.tmdb.org/t/p/w500';
 let state=loadState();
 let currentModalSynopsis='';
+let modalRevision=0,episodeSpoilerContext=null;
 let pushTimer=null;
 let dateModalCallback=null;
 let historyModalContext=null;
@@ -915,24 +956,86 @@ if(missing.length){
 try{const enRes=await gatewayFetch(base,{language:'en-US'});const enData=await enRes.json();const enMap={};(enData.episodes||[]).forEach(e=>{enMap[e.episode_number]=e});episodes.forEach(e=>{const en=enMap[e.episode_number];if(!e.overview&&en&&en.overview){e.overview=en.overview;e._fromEnglish=true}})}catch(err){}}
 return episodes}
 
+// Season overview (on demand, no library changes).
+const seasonOverviewCache=new Map();
+async function showSeasonSynopsis(itemId,seasonNum){
+const item=state.items.find(i=>i.id===itemId),title=(item?.title||'Serie')+' · Temporada '+seasonNum;
+if(!item?.tmdbId){openModal(title,'No hay identificador TMDb para esta temporada.',null,null);return}
+openModal(title,'Cargando sinopsis de temporada…',null,null);const revision=modalRevision;
+try{
+const key=item.tmdbId+':'+seasonNum;let result=seasonOverviewCache.get(key);
+if(!result){
+ const path='/tmdb/tv/'+item.tmdbId+'/season/'+seasonNum;
+ const res=await gatewayFetch(path,{language:'es-ES'});if(!res.ok)throw Error('TMDb '+res.status);
+ const data=await res.json();result={overview:data.overview||'',source:'TMDb · español'};
+ if(!result.overview){try{const en=await gatewayFetch(path,{language:'en-US'});if(en.ok){const d=await en.json();if(d.overview)result={overview:d.overview,source:'TMDb · inglés'}}}catch{}}
+ if(result.overview)seasonOverviewCache.set(key,result);
+}
+if(revision!==modalRevision)return;
+openModal(title,result.overview||'TMDb no ofrece una sinopsis general para esta temporada.',result.overview||null,result.overview?result.source:'No se genera un resumen sin datos de origen.');
+}catch(e){if(revision===modalRevision)openModal(title,'No se pudo cargar la sinopsis de temporada.',null,null)}
+}
 async function showEpisodeSynopsis(itemId,seasonNum,epNum){
-const item=state.items.find(i=>i.id===itemId);
-if(!item||!item.tmdbId){openModal('Episodio '+epNum,'No hay datos de TMDB para este título.',null,null);return}
-openModal('T'+seasonNum+'E'+epNum,'Cargando sinopsis...',null,null);
+const item=state.items.find(i=>i.id===itemId),base='T'+seasonNum+'E'+epNum;
+if(!item||!item.tmdbId){openModal(base,'No hay datos de TMDB para este título.',null,null);return}
+openModal(base,'Cargando sinopsis…',null,null);const revision=modalRevision;
 try{
 if(!item.seasonsCache)item.seasonsCache={};
 if(!item.seasonsCache[seasonNum]){item.seasonsCache[seasonNum]=await fetchSeasonEpisodes(item.tmdbId,seasonNum);saveState()}
-const list=item.seasonsCache[seasonNum]||[];
-const epData=list.find(e=>e.episode_number===epNum);
-if(!epData){openModal('T'+seasonNum+'E'+epNum,'No se encontró este episodio en TMDB.',null,null);return}
-const epTitle=epData.name?' - '+epData.name:'';
-const overview=epData.overview||'(Sin sinopsis disponible en TMDB para este episodio)';
-const note=epData._fromEnglish?'Sinopsis en inglés (TMDB no tiene versión en español).':null;
-openModal('T'+seasonNum+'E'+epNum+epTitle,overview,overview,note)
-}catch(err){console.error(err);openModal('T'+seasonNum+'E'+epNum,'Error al cargar la sinopsis.',null,null)}}
+if(revision!==modalRevision)return;
+const epData=(item.seasonsCache[seasonNum]||[]).find(e=>Number(e.episode_number)===Number(epNum));
+if(!epData){openModal(base,'No se encontró este episodio en TMDb.',null,null);return}
+const metadata=[epData.air_date?'Emisión: '+epData.air_date:'',epData.runtime?'Duración: '+epData.runtime+' min':''].filter(Boolean).join('\n');
+openModal(base+(epData.name?' · '+epData.name:''),metadata||'Ficha del episodio',null,'El texto disponible puede revelar detalles de la trama. Activa los spoilers para consultarlo.');
+episodeSpoilerContext={item,seasonNum,epNum,overview:epData.overview||'',source:epData._fromEnglish?'TMDb · inglés':'TMDb · español',alternate:null,loading:false,revision:modalRevision};
+document.getElementById('epModalSpoilerToggle').hidden=false;
+}catch(err){if(revision===modalRevision)openModal(base,'Error al cargar la sinopsis.',null,null)}
+}
+async function fetchTraktEpisodeOverview(ctx){
+if(!localStorage.getItem('trakt_access_token'))return {text:'',note:'Conecta con Trakt para consultar su descripción.'};
+const id=Number(ctx.item.tmdbId);if(!Number.isSafeInteger(id)||id<=0)return {text:'',note:'No se pudo verificar el identificador de la serie.'};
+const lookup=await traktFetch('/search/tmdb/'+id+'?type=show');
+if(!lookup.ok)return {text:'',note:'Trakt no está disponible.'};
+const matches=await lookup.json();
+const ids=[...new Set((Array.isArray(matches)?matches:[]).filter(m=>m.type==='show'&&Number(m.show?.ids?.tmdb)===id).map(m=>Number(m.show.ids.trakt)).filter(id=>Number.isSafeInteger(id)&&id>0))];
+if(ids.length!==1)return {text:'',note:'Trakt no ha identificado la serie de forma inequívoca.'};
+const res=await traktFetch('/shows/'+ids[0]+'/seasons/'+Number(ctx.seasonNum)+'/episodes/'+Number(ctx.epNum)+'?extended=full');
+if(!res.ok)return {text:'',note:'Trakt no ofrece datos para este episodio.'};
+const data=await res.json();
+if(Number(data?.season)!==Number(ctx.seasonNum)||Number(data?.number)!==Number(ctx.epNum))return {text:'',note:'La numeración de Trakt no coincide.'};
+return {text:typeof data.overview==='string'?data.overview:'',note:''};
+}
+function renderEpisodeSpoilers(ctx){
+const panel=document.getElementById('epModalSpoilerContent');panel.replaceChildren();
+const parts=[];
+function add(heading,body){
+ const h=document.createElement('h4');h.textContent=heading;h.style.margin='9px 0 5px';
+ const p=document.createElement('p');p.textContent=body;panel.append(h,p);
+}
+if(ctx.overview){add('Sinopsis · '+ctx.source,ctx.overview);parts.push(ctx.overview)}
+else add('TMDb','No hay sinopsis disponible.');
+if(ctx.loading)add('Trakt','Buscando una descripción adicional…');
+else if(ctx.alternate){
+ const a=ctx.alternate;
+ if(a.text&&a.text.trim()!==ctx.overview.trim()){add('Descripción adicional · Trakt (idioma de origen)',a.text);parts.push(a.text)}
+ else add('Trakt',a.note||'No hay un desarrollo adicional distinto de la sinopsis disponible.');
+}
+currentModalSynopsis=parts.join('\n\n');document.getElementById('epModalCopy').style.display=currentModalSynopsis?'inline-block':'none';
+}
+async function toggleEpisodeSpoilers(){
+const ctx=episodeSpoilerContext;if(!ctx)return;
+const panel=document.getElementById('epModalSpoilerContent'),btn=document.getElementById('epModalSpoilerToggle');
+if(!panel.hidden){panel.hidden=true;btn.textContent='⚠️ Mostrar desarrollo / spoilers';currentModalSynopsis='';document.getElementById('epModalCopy').style.display='none';return}
+panel.hidden=false;btn.textContent='Ocultar spoilers';
+if(ctx.alternate===null&&!ctx.loading){ctx.loading=true;renderEpisodeSpoilers(ctx);try{ctx.alternate=await fetchTraktEpisodeOverview(ctx)}catch{ctx.alternate={text:'',note:'No se pudo consultar la descripción de Trakt.'}}ctx.loading=false}
+if(episodeSpoilerContext===ctx&&modalRevision===ctx.revision&&!panel.hidden)renderEpisodeSpoilers(ctx);
+}
 
 // === MODAL SINOPSIS ===
 function openModal(title,body,synopsisText,note){
+modalRevision++;episodeSpoilerContext=null;
+const spoilerToggle=document.getElementById('epModalSpoilerToggle'),spoilerPanel=document.getElementById('epModalSpoilerContent');
+spoilerToggle.hidden=true;spoilerToggle.textContent='⚠️ Mostrar desarrollo / spoilers';spoilerPanel.hidden=true;spoilerPanel.replaceChildren();
 currentModalSynopsis=synopsisText||'';
 document.getElementById('epModalTitle').textContent=title;
 document.getElementById('epModalSynopsis').textContent=body;
@@ -941,7 +1044,7 @@ const noteEl=document.getElementById('epModalNote');
 if(note){noteEl.textContent=note;noteEl.hidden=false}else{noteEl.hidden=true}
 document.getElementById('epModalBackdrop').hidden=false;
 document.body.style.overflow='hidden'}
-function closeModal(){document.getElementById('epModalBackdrop').hidden=true;document.body.style.overflow='';currentModalSynopsis=''}
+function closeModal(){modalRevision++;episodeSpoilerContext=null;document.getElementById('epModalBackdrop').hidden=true;document.body.style.overflow='';currentModalSynopsis=''}
 function copyEpisodeSynopsis(btn){
 if(!currentModalSynopsis)return;
 const done=()=>{const o=btn.textContent;btn.textContent='✅ ¡Copiado!';setTimeout(()=>btn.textContent=o,1200)};
@@ -1413,7 +1516,7 @@ const year=item.year||'';
 const faUrl='https://www.filmaffinity.com/es/search.php?stext='+encodeURIComponent(title);
 const jwUrl='https://www.justwatch.com/es/buscar?q='+encodeURIComponent(title+(year?' '+year:''));
 const pmUrl='https://www.playmax.mx/buscar?q='+encodeURIComponent(title);
-return '<div class="ext-links"><a href="'+faUrl+'" target="_blank" rel="noopener">🎭 FilmAffinity</a><a href="'+jwUrl+'" target="_blank" rel="noopener">🎬 JustWatch</a><a href="'+pmUrl+'" target="_blank" rel="noopener">▶️ Playmax</a></div>'}
+return '<div class="ext-links"><a href="'+faUrl+'" target="_blank" rel="noopener" title="FilmAffinity" aria-label="FilmAffinity">FA</a><a href="'+jwUrl+'" target="_blank" rel="noopener" title="JustWatch" aria-label="JustWatch">JW</a><a href="'+pmUrl+'" target="_blank" rel="noopener" title="PlayMax" aria-label="PlayMax">PM</a></div>'}
 
 // === LISTAS ===
 function updateListFilterOptions(){
@@ -1636,7 +1739,7 @@ else{summary+=' · ✅ Completa'}
 summary+='</div>'}}
 return '<div class="card collapsed">'+posterHtml+'<div class="card-content">'+header+listChips+summary+'</div></div>'}
 
-const sourceSelector='<div class="source-selector"><span>Fuente sinopsis:</span><select onchange="changeSynopsisSource(\''+item.id+'\', this.value)"><option value="tmdb"'+(item.synopsisSource==='tmdb'?' selected':'')+'>TMDB (Español)</option><option value="omdb"'+(item.synopsisSource==='omdb'?' selected':'')+'>OMDb + Traducción</option><option value="trakt"'+(item.synopsisSource==='trakt'?' selected':'')+'>Trakt (Español)</option><option value="wikipedia"'+(item.synopsisSource==='wikipedia'?' selected':'')+'>Wikipedia (ES)</option></select></div>';
+const sourceSelector='<div class="source-selector"><select aria-label="Fuente de sinopsis" onchange="changeSynopsisSource(\''+item.id+'\', this.value)"><option value="tmdb"'+(item.synopsisSource==='tmdb'?' selected':'')+'>TMDB</option><option value="omdb"'+(item.synopsisSource==='omdb'?' selected':'')+'>OMDb</option><option value="trakt"'+(item.synopsisSource==='trakt'?' selected':'')+'>Trakt</option><option value="wikipedia"'+(item.synopsisSource==='wikipedia'?' selected':'')+'>Wikipedia</option></select></div>';
 
 let body='';
 if(item.type==='movie'){
@@ -1648,24 +1751,29 @@ const rateBtnText=item.rating?'★ '+item.rating+'/10':'☆ Puntuar';
 body='<div class="card-actions"><button class="'+(item.watched?'btn-success':'')+'" onclick="movieAction(\''+item.id+'\')">'+btnText+'</button><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateBtnText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button><button onclick="copySynopsis(\''+item.id+'\', this)">📋 Copiar sinopsis</button><button onclick="openMovieGallery(\''+item.id+'\')">🖼️ Fotos</button></div>'
 }else{
 const rateSerieText=item.rating?'★ Serie '+item.rating+'/10':'☆ Puntuar serie';
-body='<div class="card-actions"><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateSerieText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button><button onclick="copySynopsis(\''+item.id+'\', this)">📋 Copiar sinopsis</button><button onclick="openMovieGallery(\''+item.id+'\')">🖼️ Fotos</button></div>';
-const groups=groupSeasonsForDisplay(item.seasons);
-for(const [groupIndex,group] of groups.entries()){
-const newest=group[0].number,oldest=group[group.length-1].number;
-const heading=group.length===1?'Temporada '+newest:'Temporadas '+newest+'–'+oldest;
-body+='<details class="season-group"'+seasonDisclosureAttrs(item.id,'group',newest+'-'+oldest,groupIndex===0)+'><summary>'+heading+' <span class="season-progress">'+seasonProgress(group)+'</span></summary><div class="season-group-body">';
-for(const season of group){
-body+='<details class="season"'+seasonDisclosureAttrs(item.id,'season',season.number,false)+'><summary>Temporada '+season.number+' <span class="season-progress">'+seasonProgress([season])+'</span></summary><div class="episodes">'+(season.episodes||[]).map(ep=>{
+body='<div class="series-actions"><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateSerieText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button></div>';
+const ordered=[...(item.seasons||[])].sort((a,b)=>Number(b.number)-Number(a.number));
+function renderSeason(season,latest){
+return '<details class="season'+(latest?' latest-season':'')+'"'+seasonDisclosureAttrs(item.id,'season',season.number,latest)+'><summary>'+(latest?'Última temporada · ':'Temporada ')+season.number+' <span class="season-progress">'+seasonProgress([season])+'</span></summary><div class="season-tools"><button onclick="showSeasonSynopsis(\''+item.id+'\', '+season.number+')">📖 Sinopsis temporada</button></div><div class="episodes">'+(season.episodes||[]).map(ep=>{
 const epCount=(ep.watchHistory||[]).length;
 const titleHint=ep.watched?(ep.watchedAt?'Visto '+formatDate(ep.watchedAt):'Visto')+(epCount>1?' ('+epCount+' fechas)':''):'Marcar como visto';
 const rateLabel=ep.rating?('★'+ep.rating):'☆';
 const rateClass=ep.rating?'rated':'';
 return '<span class="ep-pair"><button class="ep '+(ep.watched?'watched':'')+'" onclick="episodeAction(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+titleHint+'">'+ep.number+'</button><button class="ep-syn" onclick="showEpisodeSynopsis(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver sinopsis">📖</button><button class="ep-rate '+rateClass+'" onclick="openRatingModal(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+(ep.rating?('Puntuado '+ep.rating+'/10'):'Puntuar episodio')+'">'+rateLabel+'</button><button class="ep-syn" onclick="openEpisodeGallery(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver imágenes">🖼️</button></span>'}).join('')+'</div></details>'}
-body+='</div></details>'}}
-
+if(ordered.length)body+=renderSeason(ordered[0],true);
+const groups=groupSeasonsForDisplay(ordered.slice(1));
+for(const group of groups){
+const newest=group[0].number,oldest=group[group.length-1].number;
+const heading=group.length===1?'Temporada '+newest:'Temporadas '+newest+'–'+oldest;
+body+='<details class="season-group"'+seasonDisclosureAttrs(item.id,'group',newest+'-'+oldest,false)+'><summary>'+heading+' <span class="season-progress">'+seasonProgress(group)+'</span></summary><div class="season-group-body">';
+for(const season of group)body+=renderSeason(season,false);
+body+='</div></details>'}
+}
 const synopsisHtml=item.synopsis?'<p class="synopsis">'+esc(item.synopsis)+'</p>':'<p class="synopsis" style="font-style:italic;">Sin sinopsis. Cambia la fuente.</p>';
 
-return '<div class="card">'+posterHtml+'<div class="card-content">'+header+listChips+synopsisHtml+buildExternalLinks(item)+sourceSelector+body+'</div></div>'}
+const meta='<div class="compact-meta">'+buildExternalLinks(item)+sourceSelector+'</div>';
+const generic=item.type==='series'?'<details class="general-synopsis"'+seasonDisclosureAttrs(item.id,'synopsis','general',false)+'><summary>📖 Sinopsis de la serie</summary>'+synopsisHtml+'<button onclick="copySynopsis(\''+item.id+'\', this)">📋 Copiar sinopsis</button></details>':'';
+return '<div class="card expanded"><div class="card-top">'+posterHtml+'<div class="card-content">'+header+listChips+'</div></div><div class="card-body">'+meta+(item.type==='movie'?synopsisHtml:'')+body+generic+'</div></div>'}
 
 function getLastWatchedDate(item){
 if(item.type==='movie'){return item.watchedAt||(item.watchHistory&&item.watchHistory[0])||null}
