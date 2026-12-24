@@ -896,45 +896,52 @@ const poster=r.poster_path?IMG_BASE+r.poster_path:'';
 return '<div class="result-card" tabindex="0" role="button">'+(poster?'<img class="result-poster" src="'+esc(poster)+'" alt="">':'<div class="result-poster">Sin<br>poster</div>')+'<div class="result-info"><p class="result-title">'+esc(title)+(year?' ('+year+')':'')+'</p><span class="result-type '+(isMovie?'type-movie':'type-tv')+'">'+(isMovie?'Película':'Serie')+'</span><p class="result-meta">'+(r.overview?esc(r.overview.slice(0,100))+'…':'Sin sinopsis')+'</p></div></div>'}).join('');
 resultsDiv.querySelectorAll('.result-card').forEach((el,index)=>{
  const raw=filtered[index],movie=raw.media_type==='movie',date=movie?raw.release_date:raw.first_air_date;
- const add=()=>addFromTMDB({id:raw.id,type:raw.media_type,title:movie?raw.title:raw.name,year:date?date.slice(0,4):'',synopsis_es:raw.overview||'',poster:raw.poster_path||null});
+ const add=async()=>{
+  if(el.getAttribute('aria-busy')==='true')return;
+  el.setAttribute('aria-busy','true');
+  const label=el.querySelector('.result-meta'),original=label?.textContent;
+  if(label)label.textContent='Abriendo ficha…';
+  try{await addFromTMDB({id:raw.id,type:raw.media_type,title:movie?raw.title:raw.name,year:date?date.slice(0,4):'',synopsis_es:raw.overview||'',poster:raw.poster_path||null})}
+  catch(err){alert('No se pudo abrir la ficha: '+(err.message||'Error inesperado'))}
+  finally{el.removeAttribute('aria-busy');if(label&&el.isConnected)label.textContent=original}
+ };
  el.addEventListener('click',add);el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();add()}})
 })
 }catch(err){resultsDiv.textContent=err.message||'Error al buscar.'}});
 
 // === AÑADIR DESDE TMDB ===
+// Search results always reveal the exact library item, including existing titles.
+function revealLibraryItem(item){
+ item.collapsed=false;
+ if(!getFilteredItems().some(i=>i.id===item.id)){
+  state.filter='all';
+  state.localFilters={...(state.localFilters||{}),q:'',type:'all',list:'all'};
+  document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('active',b.dataset.filter==='all'));
+  for(const [id,value] of [['localSearch',''],['typeFilter','all'],['listFilter','all']]){
+   const el=document.getElementById(id);if(el)el.value=value;
+  }
+ }
+ saveState();render();updateTraktUI();
+ document.getElementById('searchResults').innerHTML='';
+ document.getElementById('searchInput').value='';
+ const card=Array.from(document.querySelectorAll('[data-library-item]')).find(el=>el.dataset.libraryItem===String(item.id));
+ if(card)card.scrollIntoView({behavior:'smooth',block:'start'});
+}
+const addingSearchItems=new Set();
 async function addFromTMDB(raw){
-const targetType=raw.type==='movie'?'movie':'series';
-const existing=state.items.find(i=>i.tmdbId===raw.id&&i.type===targetType);
-if(existing){
-if(targetType==='series'){
-const ok=await refreshSeriesFromTMDB(existing);
-if(ok){
-existing.addedAt=new Date().toISOString();
-state.items=state.items.filter(i=>i.id!==existing.id);
-state.items.unshift(existing);
-state.filter='all';
-document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('active',b.dataset.filter==='all'));
-document.getElementById('searchResults').innerHTML='';
-document.getElementById('searchInput').value='';
-saveState();render();updateTraktUI();
-window.scrollTo({top:0,behavior:'smooth'});
-alert('Serie actualizada y movida arriba de tu lista. Ya puedes ver sus temporadas y episodios.')
-}else alert('Ya está en tu lista, pero no se pudo actualizar desde TMDB.')
-}else alert('Ya está en tu lista.');
-return}
-
-const item={id:uid(),tmdbId:raw.id,type:targetType,title:raw.title,year:raw.year,synopsis:raw.synopsis_es||'',synopsisSource:'tmdb',poster:raw.poster||null,addedAt:new Date().toISOString(),watched:false,watchedAt:null,watchHistory:[],seasons:[],seasonsCache:{},listIds:[],rating:null};
-
-if(item.type==='series'){await refreshSeriesFromTMDB(item)}
-
-state.items.unshift(item);
-state.filter='all';
-document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('active',b.dataset.filter==='all'));
-
-saveState();render();
-document.getElementById('searchResults').innerHTML='';
-document.getElementById('searchInput').value='';
-window.scrollTo({top:0,behavior:'smooth'})}
+ const targetType=raw.type==='movie'?'movie':'series',key=targetType+':'+raw.id;
+ if(addingSearchItems.has(key))return;
+ addingSearchItems.add(key);
+ try{
+  let item=state.items.find(i=>String(i.tmdbId)===String(raw.id)&&i.type===targetType);
+  if(!item){
+   item={id:uid(),tmdbId:raw.id,type:targetType,title:raw.title,year:raw.year,synopsis:raw.synopsis_es||'',synopsisSource:'tmdb',poster:raw.poster||null,addedAt:new Date().toISOString(),watched:false,watchedAt:null,watchHistory:[],seasons:[],seasonsCache:{},listIds:[],rating:null,collapsed:false};
+   if(item.type==='series')await refreshSeriesFromTMDB(item);
+   state.items.unshift(item);
+  }else if(targetType==='series')await refreshSeriesFromTMDB(item);
+  revealLibraryItem(item);
+ }finally{addingSearchItems.delete(key)}
+}
 
 async function refreshSeriesFromTMDB(item){
 if(!item.tmdbId)return false;
@@ -947,12 +954,20 @@ if(tvData.name)item.title=tvData.name;
 if(tvData.first_air_date)item.year=tvData.first_air_date.slice(0,4);
 if(!item.synopsis&&tvData.overview)item.synopsis=tvData.overview;
 if(tvData.poster_path)item.poster=tvData.poster_path;
-const epMap=new Map();
-(item.seasons||[]).forEach(s=>{(s.episodes||[]).forEach(e=>{epMap.set(s.number+'_'+e.number,{watched:e.watched,traktId:e.traktId||null,watchedAt:e.watchedAt||null,watchHistory:e.watchHistory||[],rating:e.rating!==undefined?e.rating:null})})});
-item.seasons=(tvData.seasons||[]).filter(s=>s.season_number>0).map(s=>({number:s.season_number,episodes:Array.from({length:s.episode_count},(_,i)=>{const key=s.season_number+'_'+(i+1);const ex=epMap.get(key);return{number:i+1,watched:ex?ex.watched:false,traktId:ex?ex.traktId:null,watchedAt:ex?ex.watchedAt:null,watchHistory:ex?ex.watchHistory:[],rating:ex&&ex.rating!==undefined?ex.rating:null}})}));
-item.seasons.sort((a,b)=>a.number-b.number);
-item.seasons.forEach(s=>s.episodes.sort((a,b)=>a.number-b.number));
-saveState();render();
+// Merge new metadata without deleting existing seasons, episodes or watch history.
+const seasonMap=new Map((item.seasons||[]).map(se=>[Number(se.number),se]));
+for(const remote of tvData.seasons||[]){
+ const number=Number(remote.season_number),count=Number(remote.episode_count);
+ if(!Number.isSafeInteger(number)||number<=0||!Number.isSafeInteger(count)||count<0)continue;
+ let season=seasonMap.get(number);
+ if(!season){season={number,episodes:[]};seasonMap.set(number,season)}
+ const existing=new Set((season.episodes||[]).map(ep=>Number(ep.number)));
+ if(!Array.isArray(season.episodes))season.episodes=[];
+ for(let n=1;n<=count;n++)if(!existing.has(n))season.episodes.push({number:n,watched:false,traktId:null,watchedAt:null,watchHistory:[],rating:null});
+ season.episodes.sort((a,b)=>a.number-b.number);
+}
+item.seasons=Array.from(seasonMap.values()).sort((a,b)=>a.number-b.number);
+
 return true
 }catch(e){console.warn('refreshSeriesFromTMDB:',e);return false}}
 
@@ -1683,7 +1698,7 @@ let total=0,watched=0;
 return{watched,total}}
 
 function toggleCollapse(itemId){
-const item=state.items.find(i=>i.id===itemId);
+const item=state.items.find(i=>String(i.id)===String(itemId));
 if(!item)return;
 item.collapsed=!item.collapsed;
 saveState();render()}
@@ -1791,7 +1806,7 @@ summary='<div style="color:var(--muted);font-size:.82rem;margin-top:6px;">'+p.wa
 if(next){summary+=' · Próximo: <button class="ep" style="margin-left:2px;" onclick="episodeAction(\''+item.id+'\', '+next.season+', '+next.episode+')" title="Marcar próximo episodio como visto">T'+next.season+'E'+next.episode+'</button>'}
 else{summary+=' · ✅ Completa'}
 summary+='</div>'}}
-return '<div class="card collapsed">'+posterHtml+'<div class="card-content">'+header+listChips+summary+'</div></div>'}
+return '<div class="card collapsed" data-library-item="'+esc(item.id)+'">'+posterHtml+'<div class="card-content">'+header+listChips+summary+'</div></div>'}
 
 const sourceSelector='<div class="source-selector"><select aria-label="Fuente de sinopsis" onchange="changeSynopsisSource(\''+item.id+'\', this.value)"><option value="tmdb"'+(item.synopsisSource==='tmdb'?' selected':'')+'>TMDB</option><option value="omdb"'+(item.synopsisSource==='omdb'?' selected':'')+'>OMDb</option><option value="trakt"'+(item.synopsisSource==='trakt'?' selected':'')+'>Trakt</option><option value="wikipedia"'+(item.synopsisSource==='wikipedia'?' selected':'')+'>Wikipedia</option></select></div>';
 
@@ -1828,7 +1843,7 @@ const synopsisHtml=item.synopsis?'<p class="synopsis">'+esc(item.synopsis)+'</p>
 
 const meta='<div class="compact-meta">'+buildExternalLinks(item)+sourceSelector+'</div>';
 const generic=item.type==='series'?'<details class="general-synopsis"'+seasonDisclosureAttrs(item.id,'synopsis','general',false)+'><summary>📖 Sinopsis de la serie</summary>'+synopsisHtml+'<button onclick="copySynopsis(\''+item.id+'\', this)">📋 Copiar sinopsis</button></details>':'';
-return '<div class="card expanded"><div class="card-top">'+posterHtml+'<div class="card-content">'+header+listChips+'</div></div><div class="card-body">'+meta+(item.type==='movie'?synopsisHtml:'')+body+generic+'</div></div>'}
+return '<div class="card expanded" data-library-item="'+esc(item.id)+'"><div class="card-top">'+posterHtml+'<div class="card-content">'+header+listChips+'</div></div><div class="card-body">'+meta+(item.type==='movie'?synopsisHtml:'')+body+generic+'</div></div>'}
 
 function getLastWatchedDate(item){
 if(item.type==='movie'){return item.watchedAt||(item.watchHistory&&item.watchHistory[0])||null}
