@@ -1753,15 +1753,16 @@ body='<div class="card-actions"><button class="'+(item.watched?'btn-success':'')
 const rateSerieText=item.rating?'★ Serie '+item.rating+'/10':'☆ Puntuar serie';
 body='<div class="series-actions"><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateSerieText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button></div>';
 const ordered=[...(item.seasons||[])].sort((a,b)=>Number(b.number)-Number(a.number));
-function renderSeason(season,latest){
-return '<details class="season'+(latest?' latest-season':'')+'"'+seasonDisclosureAttrs(item.id,'season',season.number,latest)+'><summary>'+(latest?'Última temporada · ':'Temporada ')+season.number+' <span class="season-progress">'+seasonProgress([season])+'</span></summary><div class="season-tools"><button onclick="showSeasonSynopsis(\''+item.id+'\', '+season.number+')">📖 Sinopsis temporada</button></div><div class="episodes">'+(season.episodes||[]).map(ep=>{
+function renderSeason(season,latest,initialOpen=latest,label=''){
+return '<details class="season'+(latest?' latest-season':'')+'"'+seasonDisclosureAttrs(item.id,'season',season.number,initialOpen)+'><summary>'+(label||'Temporada ')+season.number+' <span class="season-progress">'+seasonProgress([season])+'</span></summary><div class="season-tools"><button onclick="showSeasonSynopsis(\''+item.id+'\', '+season.number+')">📖 Sinopsis temporada</button></div><div class="episodes">'+(season.episodes||[]).map(ep=>{
 const epCount=(ep.watchHistory||[]).length;
 const titleHint=ep.watched?(ep.watchedAt?'Visto '+formatDate(ep.watchedAt):'Visto')+(epCount>1?' ('+epCount+' fechas)':''):'Marcar como visto';
 const rateLabel=ep.rating?('★'+ep.rating):'☆';
 const rateClass=ep.rating?'rated':'';
 return '<span class="ep-pair"><button class="ep '+(ep.watched?'watched':'')+'" onclick="episodeAction(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+titleHint+'">'+ep.number+'</button><button class="ep-syn" onclick="showEpisodeSynopsis(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver sinopsis">📖</button><button class="ep-rate '+rateClass+'" onclick="openRatingModal(\''+item.id+'\', '+season.number+', '+ep.number+')" title="'+(ep.rating?('Puntuado '+ep.rating+'/10'):'Puntuar episodio')+'">'+rateLabel+'</button><button class="ep-syn" onclick="openEpisodeGallery(\''+item.id+'\', '+season.number+', '+ep.number+')" title="Ver imágenes">🖼️</button></span>'}).join('')+'</div></details>'}
-if(ordered.length)body+=renderSeason(ordered[0],true);
-const groups=groupSeasonsForDisplay(ordered.slice(1));
+if(ordered.length)body+=renderSeason(ordered[0],true,true,'Última temporada · ');
+if(ordered.length>1)body+=renderSeason(ordered[1],true,false,'Penúltima temporada · ');
+const groups=groupSeasonsForDisplay(ordered.slice(2));
 for(const group of groups){
 const newest=group[0].number,oldest=group[group.length-1].number;
 const heading=group.length===1?'Temporada '+newest:'Temporadas '+newest+'–'+oldest;
