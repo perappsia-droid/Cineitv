@@ -423,6 +423,7 @@ const IMG_BASE_BIG='https://image.tmdb.org/t/p/w500';
 let state=loadState();
 let currentModalSynopsis='';
 let modalRevision=0,episodeSpoilerContext=null,searchPreviewContext=null;
+const moviePlotCache=new Map();
 let pushTimer=null;
 let dateModalCallback=null;
 let historyModalContext=null;
@@ -942,6 +943,7 @@ async function openSearchPreview(raw){
  const synopsis=raw.synopsis_es||'No hay sinopsis disponible.';
  openModal(raw.title+(raw.year?' ('+raw.year+')':''),synopsis,raw.synopsis_es,'Consulta previa. No se ha añadido a tu biblioteca ni a ninguna lista.');
  searchPreviewContext=raw;
+ if(targetType==='movie')enableMovieSpoilers({tmdbId:raw.id,synopsis:raw.synopsis_es||''});
  const preview=document.getElementById('epModalPreview');
  const info=document.createElement('div');
  info.style.cssText='display:flex;align-items:flex-start;gap:12px;margin-bottom:12px';
@@ -1085,9 +1087,79 @@ else if(ctx.alternate){
 }
 currentModalSynopsis=parts.join('\n\n');document.getElementById('epModalCopy').style.display=currentModalSynopsis?'inline-block':'none';
 }
+function enableMovieSpoilers(item){
+ episodeSpoilerContext={kind:'movie',item,baseSynopsis:currentModalSynopsis,alternate:null,loading:false,revision:modalRevision};
+ const btn=document.getElementById('epModalSpoilerToggle');
+ btn.textContent='⚠️ Mostrar argumento y desenlace (spoilers)';btn.hidden=false;
+}
+function showMovieSpoilers(itemId){
+ const item=state.items.find(i=>i.id===itemId&&i.type==='movie');
+ if(!item)return;
+ openModal(item.title+(item.year?' ('+item.year+')':''),item.synopsis||'No hay sinopsis disponible.',item.synopsis||'','El argumento puede revelar el final de la película. Activa los spoilers para consultarlo.');
+ enableMovieSpoilers(item);
+}
+async function wikiPlotJSON(host,params){
+ const url=new URL('https://'+host+'/w/api.php');
+ for(const [k,v] of Object.entries({...params,format:'json',origin:'*'}))url.searchParams.set(k,v);
+ const res=await fetch(url.href,{credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!res.ok)throw Error('Wikipedia '+res.status);
+ const data=await res.json();if(data.error)throw Error('Wikipedia API');return data;
+}
+async function fetchMoviePlot(item){
+ const id=String(item.tmdbId||'');
+ if(!/^[1-9]\d*$/.test(id))return {note:'No se puede identificar de forma segura esta película.'};
+ if(moviePlotCache.has(id))return moviePlotCache.get(id);
+ const wd='www.wikidata.org';
+ const search=await wikiPlotJSON(wd,{action:'query',list:'search',srsearch:'haswbstatement:P4947='+id,srnamespace:'0',srlimit:'5'});
+ const ids=[...new Set((search.query?.search||[]).map(x=>x.title).filter(x=>/^Q\d+$/.test(x)))];
+ if(!ids.length)return {note:'No se ha encontrado una ficha de Wikipedia vinculada a esta película.'};
+ const entities=await wikiPlotJSON(wd,{action:'wbgetentities',ids:ids.join('|'),props:'claims|sitelinks',sitefilter:'eswiki|enwiki'});
+ const verified=Object.values(entities.entities||{}).filter(e=>(e.claims?.P4947||[]).some(c=>c.rank!=='deprecated'&&String(c.mainsnak?.datavalue?.value)===id));
+ if(verified.length!==1)return {note:'No se ha podido confirmar una coincidencia única de Wikipedia.'};
+ for(const lang of ['es','en']){
+  const title=verified[0].sitelinks?.[lang+'wiki']?.title;if(!title)continue;
+  const host=lang+'.wikipedia.org';
+  try{
+   const sections=await wikiPlotJSON(host,{action:'parse',page:title,prop:'sections',redirects:'1'});
+   const section=(sections.parse?.sections||[]).find(x=>(lang==='es'?/^(argumento|trama|sinopsis|resumen del argumento|desarrollo de la trama)$/i:/^(plot|story|plot summary|synopsis)$/i).test(String(x.line||'').trim()));
+   if(!section)continue;
+   const content=await wikiPlotJSON(host,{action:'parse',page:title,section:section.index,prop:'text|revid',redirects:'1'});
+   const template=document.createElement('template');template.innerHTML=String(content.parse?.text?.['*']||'');
+   for(const node of template.content.querySelectorAll('sup.reference,.mw-editsection,.hatnote,.navbox,table,style,script'))node.remove();
+   const text=Array.from(template.content.querySelectorAll('p')).map(p=>p.textContent.trim()).filter(Boolean).join('\n\n');
+   if(!text)continue;
+   const source=new URL('https://'+host+'/wiki/'+encodeURIComponent(title.replace(/ /g,'_')));
+   source.hash=section.anchor||'';
+   const result={text,language:lang,source:source.href};
+   moviePlotCache.set(id,result);return result;
+  }catch(err){if(lang==='en')throw err}
+ }
+ return {note:'No hay una sección de argumento disponible. No se inventará el desenlace.'};
+}
+function renderMovieSpoilers(ctx){
+ const panel=document.getElementById('epModalSpoilerContent');panel.replaceChildren();
+ const heading=document.createElement('h4');heading.textContent='⚠️ Argumento y desenlace (si consta)';panel.append(heading);
+ const p=document.createElement('p');panel.append(p);
+ const a=ctx.alternate;
+ p.textContent=ctx.loading?'Buscando el argumento…':a?.text||a?.note||'No hay argumento disponible.';
+ if(a?.text){
+  const source=document.createElement('p');source.className='note';source.append('Fuente: ');
+  const link=document.createElement('a');link.href=a.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Wikipedia · '+(a.language==='es'?'español':'inglés');source.append(link,' · ');
+  const license=document.createElement('a');license.href='https://creativecommons.org/licenses/by-sa/4.0/';license.target='_blank';license.rel='noopener noreferrer';license.textContent='CC BY-SA 4.0';source.append(license);panel.append(source);
+ }
+ currentModalSynopsis=[ctx.baseSynopsis,a?.text].filter(Boolean).join('\n\n');
+ document.getElementById('epModalCopy').style.display=currentModalSynopsis?'inline-block':'none';
+}
 async function toggleEpisodeSpoilers(){
 const ctx=episodeSpoilerContext;if(!ctx)return;
 const panel=document.getElementById('epModalSpoilerContent'),btn=document.getElementById('epModalSpoilerToggle');
+if(ctx.kind==='movie'){
+ if(!panel.hidden){panel.hidden=true;btn.textContent='⚠️ Mostrar argumento y desenlace (spoilers)';currentModalSynopsis=ctx.baseSynopsis;document.getElementById('epModalCopy').style.display=currentModalSynopsis?'inline-block':'none';return}
+ panel.hidden=false;btn.textContent='Ocultar spoilers';
+ if(ctx.alternate===null&&!ctx.loading){ctx.loading=true;renderMovieSpoilers(ctx);try{ctx.alternate=await fetchMoviePlot(ctx.item)}catch{ctx.alternate={note:'No se pudo consultar Wikipedia. Inténtalo más tarde.'}}ctx.loading=false}
+ if(episodeSpoilerContext===ctx&&modalRevision===ctx.revision&&!panel.hidden)renderMovieSpoilers(ctx);
+ return;
+}
 if(!panel.hidden){panel.hidden=true;btn.textContent='⚠️ Mostrar desarrollo / spoilers';currentModalSynopsis='';document.getElementById('epModalCopy').style.display='none';return}
 panel.hidden=false;btn.textContent='Ocultar spoilers';
 if(ctx.alternate===null&&!ctx.loading){ctx.loading=true;renderEpisodeSpoilers(ctx);try{ctx.alternate=await fetchTraktEpisodeOverview(ctx)}catch{ctx.alternate={text:'',note:'No se pudo consultar la descripción de Trakt.'}}ctx.loading=false}
@@ -1853,7 +1925,7 @@ let btnText;
 if(!item.watched)btnText='▶ Marcar como vista';
 else btnText='✅ Vista'+(item.watchedAt?' · '+formatDate(item.watchedAt):'')+(count>1?' ('+count+' fechas)':'');
 const rateBtnText=item.rating?'★ '+item.rating+'/10':'☆ Puntuar';
-body='<div class="card-actions"><button class="'+(item.watched?'btn-success':'')+'" onclick="movieAction(\''+item.id+'\')">'+btnText+'</button><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateBtnText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button><button onclick="copySynopsis(\''+item.id+'\', this)">📋 Copiar sinopsis</button><button onclick="openMovieGallery(\''+item.id+'\')">🖼️ Fotos</button></div>'
+body='<div class="card-actions"><button class="'+(item.watched?'btn-success':'')+'" onclick="movieAction(\''+item.id+'\')">'+btnText+'</button><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateBtnText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button><button onclick="copySynopsis(\''+item.id+'\', this)">📋 Copiar sinopsis</button><button onclick="openMovieGallery(\''+item.id+'\')">🖼️ Fotos</button><button onclick="showMovieSpoilers(\''+item.id+'\')">⚠️ Argumento / desenlace</button></div>'
 }else{
 const rateSerieText=item.rating?'★ Serie '+item.rating+'/10':'☆ Puntuar serie';
 body='<div class="series-actions"><button onclick="openRatingModal(\''+item.id+'\', null, null)" style="'+(item.rating?'color:#fbbf24;border-color:#fbbf24;':'')+'">'+rateSerieText+'</button><button onclick="openListsModal(\''+item.id+'\')">🏷️ Listas'+((item.listIds&&item.listIds.length)?' ('+item.listIds.length+')':'')+'</button></div>';
