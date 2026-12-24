@@ -266,8 +266,8 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <div id="epModalBackdrop" class="modal-backdrop" hidden onclick="if(event.target===this)closeModal()">
 <div class="modal">
 <div class="modal-header"><h3 id="epModalTitle"></h3><button class="modal-close" onclick="closeModal()">✕</button></div>
-<div class="modal-body"><p id="epModalSynopsis"></p><p id="epModalNote" class="note" hidden></p><button id="epModalSpoilerToggle" hidden onclick="toggleEpisodeSpoilers()">⚠️ Mostrar desarrollo / spoilers</button><div id="epModalSpoilerContent" hidden></div></div>
-<div class="modal-footer"><button id="epModalCopy" onclick="copyEpisodeSynopsis(this)">📋 Copiar sinopsis</button><button onclick="closeModal()">Cerrar</button></div>
+<div class="modal-body"><div id="epModalPreview" hidden></div><p id="epModalSynopsis"></p><p id="epModalNote" class="note" hidden></p><button id="epModalSpoilerToggle" hidden onclick="toggleEpisodeSpoilers()">⚠️ Mostrar desarrollo / spoilers</button><div id="epModalSpoilerContent" hidden></div></div>
+<div class="modal-footer"><button id="epModalAddLibrary" hidden onclick="addPreviewToLibrary()">＋ Añadir a biblioteca</button><button id="epModalCopy" onclick="copyEpisodeSynopsis(this)">📋 Copiar sinopsis</button><button onclick="closeModal()">Cerrar</button></div>
 </div>
 </div>
 
@@ -422,7 +422,7 @@ const IMG_BASE_CARD='https://image.tmdb.org/t/p/w154';
 const IMG_BASE_BIG='https://image.tmdb.org/t/p/w500';
 let state=loadState();
 let currentModalSynopsis='';
-let modalRevision=0,episodeSpoilerContext=null;
+let modalRevision=0,episodeSpoilerContext=null,searchPreviewContext=null;
 let pushTimer=null;
 let dateModalCallback=null;
 let historyModalContext=null;
@@ -901,7 +901,7 @@ resultsDiv.querySelectorAll('.result-card').forEach((el,index)=>{
   el.setAttribute('aria-busy','true');
   const label=el.querySelector('.result-meta'),original=label?.textContent;
   if(label)label.textContent='Abriendo ficha…';
-  try{await addFromTMDB({id:raw.id,type:raw.media_type,title:movie?raw.title:raw.name,year:date?date.slice(0,4):'',synopsis_es:raw.overview||'',poster:raw.poster_path||null})}
+  try{await openSearchPreview({id:raw.id,type:raw.media_type,title:movie?raw.title:raw.name,year:date?date.slice(0,4):'',synopsis_es:raw.overview||'',poster:raw.poster_path||null})}
   catch(err){alert('No se pudo abrir la ficha: '+(err.message||'Error inesperado'))}
   finally{el.removeAttribute('aria-busy');if(label&&el.isConnected)label.textContent=original}
  };
@@ -928,6 +928,42 @@ function revealLibraryItem(item){
  if(card)card.scrollIntoView({behavior:'smooth',block:'start'});
 }
 const addingSearchItems=new Set();
+function resetSearchPreview(){
+ searchPreviewContext=null;
+ const preview=document.getElementById('epModalPreview');
+ preview.hidden=true;preview.replaceChildren();
+ const add=document.getElementById('epModalAddLibrary');
+ add.hidden=true;add.disabled=false;
+}
+async function openSearchPreview(raw){
+ const targetType=raw.type==='movie'?'movie':'series';
+ const existing=state.items.find(i=>String(i.tmdbId)===String(raw.id)&&i.type===targetType);
+ if(existing){revealLibraryItem(existing);return}
+ const synopsis=raw.synopsis_es||'No hay sinopsis disponible.';
+ openModal(raw.title+(raw.year?' ('+raw.year+')':''),synopsis,raw.synopsis_es,'Consulta previa. No se ha añadido a tu biblioteca ni a ninguna lista.');
+ searchPreviewContext=raw;
+ const preview=document.getElementById('epModalPreview');
+ const info=document.createElement('div');
+ info.style.cssText='display:flex;align-items:flex-start;gap:12px;margin-bottom:12px';
+ if(typeof raw.poster==='string'&&/^\/[A-Za-z0-9._-]+$/.test(raw.poster)){
+  const img=document.createElement('img');img.src=IMG_BASE_CARD+raw.poster;img.alt='';img.style.cssText='width:82px;height:auto;border-radius:6px';info.append(img);
+ }
+ const details=document.createElement('div');
+ const type=document.createElement('p');type.textContent=targetType==='movie'?'Película':'Serie';details.append(type);
+ const links=document.createElement('div');links.innerHTML=buildExternalLinks(raw);details.append(links);info.append(details);
+ preview.append(info);preview.hidden=false;
+ document.getElementById('epModalAddLibrary').hidden=false;
+}
+async function addPreviewToLibrary(){
+ const raw=searchPreviewContext;
+ if(!raw)return;
+ const add=document.getElementById('epModalAddLibrary');
+ if(add.disabled)return;
+ add.disabled=true;
+ try{await addFromTMDB(raw);if(searchPreviewContext===raw)closeModal()}
+ catch(err){alert('No se pudo añadir: '+(err.message||'Error inesperado'))}
+ finally{if(searchPreviewContext===raw)add.disabled=false}
+}
 async function addFromTMDB(raw){
  const targetType=raw.type==='movie'?'movie':'series',key=targetType+':'+raw.id;
  if(addingSearchItems.has(key))return;
@@ -1060,7 +1096,7 @@ if(episodeSpoilerContext===ctx&&modalRevision===ctx.revision&&!panel.hidden)rend
 
 // === MODAL SINOPSIS ===
 function openModal(title,body,synopsisText,note){
-modalRevision++;episodeSpoilerContext=null;
+modalRevision++;episodeSpoilerContext=null;resetSearchPreview();
 const spoilerToggle=document.getElementById('epModalSpoilerToggle'),spoilerPanel=document.getElementById('epModalSpoilerContent');
 spoilerToggle.hidden=true;spoilerToggle.textContent='⚠️ Mostrar desarrollo / spoilers';spoilerPanel.hidden=true;spoilerPanel.replaceChildren();
 currentModalSynopsis=synopsisText||'';
@@ -1071,7 +1107,7 @@ const noteEl=document.getElementById('epModalNote');
 if(note){noteEl.textContent=note;noteEl.hidden=false}else{noteEl.hidden=true}
 document.getElementById('epModalBackdrop').hidden=false;
 document.body.style.overflow='hidden'}
-function closeModal(){modalRevision++;episodeSpoilerContext=null;document.getElementById('epModalBackdrop').hidden=true;document.body.style.overflow='';currentModalSynopsis=''}
+function closeModal(){modalRevision++;episodeSpoilerContext=null;resetSearchPreview();document.getElementById('epModalBackdrop').hidden=true;document.body.style.overflow='';currentModalSynopsis=''}
 function copyEpisodeSynopsis(btn){
 if(!currentModalSynopsis)return;
 const done=()=>{const o=btn.textContent;btn.textContent='✅ ¡Copiado!';setTimeout(()=>btn.textContent=o,1200)};
